@@ -1,23 +1,25 @@
 {
-  "ts": "2026-12-03T20:55:12.918Z",
+  "ts": "2026-12-03T21:17:51.669Z",
   "target": "https://auren-media.onrender.com",
-  "clients_requested": 4000,
-  "rooms": 800,
+  "clients_requested": 3000,
+  "rooms": 400,
   "hold_seconds": 30,
-  "joined": 3130,
-  "errors": 870,
-  "closed_early": 870,
+  "joined": 2999,
+  "errors": 1,
+  "closed_early": 1,
   "final_server": {
-    "rooms": 1448,
+    "rooms": 400,
     "hosts": 0,
-    "viewers": 3130,
-    "peers": 3130,
-    "connections": 3130,
-    "rss_mb": 116.2,
-    "cpu_pct": 3.5,
-    "uptime_s": 668,
+    "viewers": 2999,
+    "peers": 2999,
+    "connections": 2999,
+    "rss_mb": 96,
+    "cpu_pct": 8,
+    "edge_ok": true,
+    "edge_age_s": 88,
+    "uptime_s": 93,
     "limits": {
-      "maxRooms": 2000,
+      "maxRooms": 5000,
       "maxViewersPerRoom": 50,
       "maxPeersPerRoom": 6,
       "maxHostsPerRoom": 3
@@ -25,46 +27,50 @@
   },
   "samples": [
     {
-      "t": 0
+      "t": 0,
+      "conns": 2999,
+      "rooms": 400,
+      "rss_mb": 108.8,
+      "cpu_pct": 9.7
     },
     {
       "t": 5,
-      "conns": 3130,
-      "rooms": 1448,
-      "rss_mb": 114.3,
-      "cpu_pct": 3.6
+      "conns": 2999,
+      "rooms": 400,
+      "rss_mb": 109.1,
+      "cpu_pct": 9.7
     },
     {
       "t": 10,
-      "conns": 3130,
-      "rooms": 1448,
-      "rss_mb": 116.2,
-      "cpu_pct": 3.6
+      "conns": 2999,
+      "rooms": 400,
+      "rss_mb": 109.1,
+      "cpu_pct": 9.4
     },
     {
       "t": 15,
-      "conns": 3130,
-      "rooms": 1448,
-      "rss_mb": 116.2,
-      "cpu_pct": 3.6
+      "conns": 2999,
+      "rooms": 400,
+      "rss_mb": 100.1,
+      "cpu_pct": 8.9
     },
     {
       "t": 20,
-      "conns": 3130,
-      "rooms": 1448,
-      "rss_mb": 116.2,
-      "cpu_pct": 3.6
+      "conns": 2999,
+      "rooms": 400,
+      "rss_mb": 100.1,
+      "cpu_pct": 8.4
     },
     {
       "t": 25,
-      "conns": 3130,
-      "rooms": 1448,
-      "rss_mb": 116.2,
-      "cpu_pct": 3.5
+      "conns": 2999,
+      "rooms": 400,
+      "rss_mb": 95.9,
+      "cpu_pct": 8
     }
   ],
-  "peak_connections": 3130,
-  "peak_rss_mb": 116.2,
-  "peak_cpu_pct": 3.6,
-  "wall_ms": 48013
+  "peak_connections": 2999,
+  "peak_rss_mb": 109.1,
+  "peak_cpu_pct": 9.7,
+  "wall_ms": 44750
 }

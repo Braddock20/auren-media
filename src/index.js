@@ -81,10 +81,16 @@ async function readBody(req) {
   if (!raw) return {};
   try { return JSON.parse(raw); } catch { return { _raw: raw }; }
 }
+let cpuLast = process.cpuUsage();
+let cpuLastAt = Date.now();
 function cpuPct() {
-  const u = process.cpuUsage();
-  const t = Date.now() - started;
-  const elapsed = t / 1000; const cpuSeconds = (u.user + u.system) / 1e6; return +(elapsed > 0 ? (cpuSeconds / elapsed * 100) : 0).toFixed(1);
+  const u = process.cpuUsage(cpuLast);
+  const nowMs = Date.now();
+  const dt = (nowMs - cpuLastAt) / 1000;
+  cpuLast = process.cpuUsage(); cpuLastAt = nowMs;
+  if (dt <= 0) return 0;
+  const pct = ((u.user + u.system) / 1e6) / dt * 100;
+  return +Math.min(999, pct).toFixed(1);
 }
 function rssMb() { return +(process.memoryUsage().rss / 1048576).toFixed(1); }
 
