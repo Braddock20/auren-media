@@ -15,9 +15,11 @@ async function api(path, method = 'GET', body, token) {
 const email = 'sustain_' + Date.now() + '@auren.local';
 const reg = await api('/api/auth/register', 'POST', { email, password: 'auren-sustain-pw', display_name: 'sustain' });
 const roomIds = [];
-for (let i = 0; i < ROOMS; i++) {
-  const r = await api('/api/rooms', 'POST', { title: 'sustain ' + i, maxViewers: 500 }, reg.token);
-  if (r.room) roomIds.push(r.room.id);
+const CHUNK = 25;
+for (let i = 0; i < ROOMS; i += CHUNK) {
+  const batch = await Promise.all(Array.from({ length: Math.min(CHUNK, ROOMS - i) }, (_, k) =>
+    api('/api/rooms', 'POST', { title: 'sustain ' + (i + k), maxViewers: 500 }, reg.token)));
+  batch.forEach((r) => { if (r.room) roomIds.push(r.room.id); });
 }
 let joined = 0, closed = 0, errors = 0;
 const sockets = [];

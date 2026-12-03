@@ -1,0 +1,70 @@
+{
+  "ts": "2026-12-03T20:55:12.918Z",
+  "target": "https://auren-media.onrender.com",
+  "clients_requested": 4000,
+  "rooms": 800,
+  "hold_seconds": 30,
+  "joined": 3130,
+  "errors": 870,
+  "closed_early": 870,
+  "final_server": {
+    "rooms": 1448,
+    "hosts": 0,
+    "viewers": 3130,
+    "peers": 3130,
+    "connections": 3130,
+    "rss_mb": 116.2,
+    "cpu_pct": 3.5,
+    "uptime_s": 668,
+    "limits": {
+      "maxRooms": 2000,
+      "maxViewersPerRoom": 50,
+      "maxPeersPerRoom": 6,
+      "maxHostsPerRoom": 3
+    }
+  },
+  "samples": [
+    {
+      "t": 0
+    },
+    {
+      "t": 5,
+      "conns": 3130,
+      "rooms": 1448,
+      "rss_mb": 114.3,
+      "cpu_pct": 3.6
+    },
+    {
+      "t": 10,
+      "conns": 3130,
+      "rooms": 1448,
+      "rss_mb": 116.2,
+      "cpu_pct": 3.6
+    },
+    {
+      "t": 15,
+      "conns": 3130,
+      "rooms": 1448,
+      "rss_mb": 116.2,
+      "cpu_pct": 3.6
+    },
+    {
+      "t": 20,
+      "conns": 3130,
+      "rooms": 1448,
+      "rss_mb": 116.2,
+      "cpu_pct": 3.6
+    },
+    {
+      "t": 25,
+      "conns": 3130,
+      "rooms": 1448,
+      "rss_mb": 116.2,
+      "cpu_pct": 3.5
+    }
+  ],
+  "peak_connections": 3130,
+  "peak_rss_mb": 116.2,
+  "peak_cpu_pct": 3.6,
+  "wall_ms": 48013
+}
