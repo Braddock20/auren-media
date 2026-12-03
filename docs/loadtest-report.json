@@ -1,0 +1,27 @@
+{
+  "ts": "2026-12-03T20:39:16.457Z",
+  "target": "http://127.0.0.1:8127",
+  "result": {
+    "mode": "media",
+    "room": "h7DFcI-cxU",
+    "viewers_requested": 4,
+    "host_peers": 4,
+    "peer_connections_connected": 4,
+    "server_metrics": {
+      "rooms": 1,
+      "hosts": 1,
+      "viewers": 4,
+      "peers": 5,
+      "connections": 5,
+      "rss_mb": 82.8,
+      "cpu_pct": 2.1,
+      "uptime_s": 19,
+      "limits": {
+        "maxRooms": 2000,
+        "maxViewersPerRoom": 50,
+        "maxPeersPerRoom": 6,
+        "maxHostsPerRoom": 3
+      }
+    }
+  }
+}

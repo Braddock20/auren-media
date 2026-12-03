@@ -55,7 +55,7 @@ function leave() { state.closed = true; if (state.ws) state.ws.close(); state.pc
 
 /* ---- signaling socket ---- */
 function connect(roomId, token, role) {
-  state.room = roomId; state.role = role; state.token = token; state.name = $('name').value || 'guest';
+  state.room = roomId; state.role = role; state.token = token; state.name = qs.get('name') || $('name').value || 'guest'; $('name').value = state.name;
   state.closed = false;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const ws = new WebSocket(proto + '://' + location.host + '/ws?room=' + encodeURIComponent(roomId) + '&token=' + encodeURIComponent(token) + '&name=' + encodeURIComponent(state.name) + '&role=' + role);
@@ -73,7 +73,6 @@ function connect(roomId, token, role) {
     const m = JSON.parse(ev.data);
     if (m.t === 'joined') {
       state.self = m.self; state.iceServers = m.iceServers || state.iceServers;
-      $('roomTag').textContent = 'room ' + m.self ? 'room ' + roomId : roomId;
       $('roomTag').textContent = 'room ' + roomId;
       $('sRoom').textContent = roomId; $('sPeer').textContent = m.self.peerId; $('sRole').textContent = m.self.role;
       log('<b>joined</b> as ' + m.self.role + ' peer ' + m.self.peerId);
@@ -226,3 +225,7 @@ function sendChat() {
   send({ t: 'chat', text }); i.value = '';
 }
 loadRooms(); setInterval(loadRooms, 10000);
+if (qs.get('room')) {
+  $('name').value = qs.get('name') || 'guest';
+  connect(qs.get('room'), qs.get('token') || '', qs.get('role') || 'viewer');
+}

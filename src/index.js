@@ -147,7 +147,7 @@ async function b2Upload(name, buf) {
 }
 
 /* ---------- HTTP API ---------- */
-const PUBLIC = new URL('./public/', import.meta.url).pathname;
+const PUBLIC = new URL('../public/', import.meta.url).pathname;
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
 
 const server = http.createServer(async (req, res) => {
