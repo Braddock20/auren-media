@@ -432,6 +432,21 @@ setInterval(async () => {
   }
 }, 30000);
 
+// Self-keepalive: while at least one room has live peers, the instance pings its own
+// public URL every 5 minutes. That inbound HTTP request is what resets Render's 15-minute
+// idle timer, so a broadcast can run for hours at any hour of the day. When nobody is
+// streaming the keepalive stops, the instance sleeps, and the shared free hours are saved.
+const PUBLIC_URL = process.env.PUBLIC_URL || 'https://auren-media.onrender.com';
+setInterval(async () => {
+  let active = 0, peers = 0;
+  for (const r of rooms.values()) { if (r.peers.size > 0) { active++; peers += r.peers.size; } }
+  if (!active) return;
+  try {
+    const res = await fetch(PUBLIC_URL + '/api/ping', { headers: { 'user-agent': 'auren-selfkeep/1.0' } });
+    if (!res.ok) console.error('[selfkeep] ping failed', res.status);
+  } catch (e) { console.error('[selfkeep]', String(e).slice(0, 80)); }
+}, 5 * 60 * 1000);
+
 const heartbeat = setInterval(() => {
   for (const r of rooms.values()) for (const p of r.peers.values()) {
     if (p.ws.readyState === 1) { try { p.ws.send(JSON.stringify({ t: 'ping', ts: now() })); } catch {} }

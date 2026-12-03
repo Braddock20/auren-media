@@ -1,0 +1,17 @@
+{
+  "outcome": "closed",
+  "minutes": 0.98,
+  "code": 1006,
+  "log": [
+    {
+      "event": "joined",
+      "at_min": 0
+    },
+    {
+      "event": "closed",
+      "at_min": 0.98,
+      "code": 1006,
+      "reason": ""
+    }
+  ]
+}
