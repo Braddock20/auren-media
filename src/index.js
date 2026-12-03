@@ -20,6 +20,7 @@ const CFG = {
   roomIdleMs: +(process.env.ROOM_IDLE_MS || 900000),
   roomEmptyMs: +(process.env.ROOM_EMPTY_MS || 60000),
   maxUploadMbps: +(process.env.MAX_UPLOAD_MBPS || 2.2),
+  uplinkFloor: +(process.env.UPLINK_LIMIT_FLOOR || 2),
   maxBodyBytes: +(process.env.MAX_BODY_BYTES || 8000000),
   iceServers: JSON.parse(process.env.ICE_SERVERS || JSON.stringify([
     { urls: 'stun:stun.l.google.com:19302' },
@@ -373,8 +374,10 @@ wss.on('connection', (ws, req) => {
       broadcast(room, { t: 'host', data: m.data });
     } else if (m.t === 'net') {
       peer.net = { up: +(m.up || 0), down: +(m.down || 0), rtt: +(m.rtt || 0) };
-      if (peer.role === 'host') {
-        const cap = Math.max(1, Math.min(CFG.maxPeersPerRoom, Math.floor((peer.net.up || 0) / CFG.maxUploadMbps)));
+      // Uplink admission control is opt-in: a host that measured 0 Mbps (nothing sent yet)
+      // must never be treated as a 1-viewer host. The host enables it explicitly.
+      if (peer.role === 'host' && peer.net.enforce && peer.net.up > 0.5) {
+        const cap = Math.max(CFG.uplinkFloor, Math.min(CFG.maxPeersPerRoom, Math.floor(peer.net.up / CFG.maxUploadMbps)));
         room.hostCapacity = Math.max(room.hostCapacity || 0, cap);
       }
       for (const hp of room.peers.values()) {

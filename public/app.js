@@ -5,7 +5,7 @@ const state = {
   token: qs.get('token') || '', self: null, peers: new Map(), pcs: new Map(),
   local: null, iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }],
   stats: { rtt: 0, kbps: 0, loss: 0 }, reconnect: 0, closed: false,
-  peerNet: {}, sentBytes: 0, lastSent: 0, upMbps: 0, screenTrack: null
+  peerNet: {}, sentBytes: 0, lastSent: 0, upMbps: 0, screenTrack: null, enforceUplink: false
 };
 const $ = (id) => document.getElementById(id);
 
@@ -253,7 +253,14 @@ async function adaptBitrate() {
 }
 function reportNet() {
   const conn = navigator.connection || {};
-  send({ t: 'net', up: state.upMbps || 0, down: conn.downlink || 0, rtt: state.stats.rtt || 0 });
+  send({ t: 'net', up: state.upMbps || 0, down: conn.downlink || 0, rtt: state.stats.rtt || 0, enforce: state.enforceUplink });
+}
+function toggleUplinkLimit() {
+  state.enforceUplink = !state.enforceUplink;
+  reportNet();
+  log(state.enforceUplink
+    ? '<b>uplink limit on</b> - the server will cap viewers to what this host can upload'
+    : '<b>uplink limit off</b>');
 }
 setInterval(reportNet, 5000);
 

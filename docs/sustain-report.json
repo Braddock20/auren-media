@@ -1,23 +1,23 @@
 {
-  "ts": "2026-12-03T21:17:51.669Z",
+  "ts": "2026-12-03T21:21:14.575Z",
   "target": "https://auren-media.onrender.com",
   "clients_requested": 3000,
   "rooms": 400,
   "hold_seconds": 30,
-  "joined": 2999,
-  "errors": 1,
-  "closed_early": 1,
+  "joined": 3000,
+  "errors": 0,
+  "closed_early": 0,
   "final_server": {
     "rooms": 400,
     "hosts": 0,
-    "viewers": 2999,
-    "peers": 2999,
-    "connections": 2999,
-    "rss_mb": 96,
-    "cpu_pct": 8,
-    "edge_ok": true,
-    "edge_age_s": 88,
-    "uptime_s": 93,
+    "viewers": 3000,
+    "peers": 3000,
+    "connections": 3000,
+    "rss_mb": 112.2,
+    "cpu_pct": 0.6,
+    "edge_ok": null,
+    "edge_age_s": null,
+    "uptime_s": 123,
     "limits": {
       "maxRooms": 5000,
       "maxViewersPerRoom": 50,
@@ -28,49 +28,45 @@
   "samples": [
     {
       "t": 0,
-      "conns": 2999,
-      "rooms": 400,
-      "rss_mb": 108.8,
-      "cpu_pct": 9.7
+      "conns": 2977,
+      "rooms": 401,
+      "rss_mb": 117.8,
+      "cpu_pct": 14.8
     },
     {
-      "t": 5,
-      "conns": 2999,
-      "rooms": 400,
-      "rss_mb": 109.1,
-      "cpu_pct": 9.7
+      "t": 5
     },
     {
       "t": 10,
-      "conns": 2999,
+      "conns": 3000,
       "rooms": 400,
-      "rss_mb": 109.1,
-      "cpu_pct": 9.4
+      "rss_mb": 119.7,
+      "cpu_pct": 9
     },
     {
       "t": 15,
-      "conns": 2999,
+      "conns": 3000,
       "rooms": 400,
-      "rss_mb": 100.1,
-      "cpu_pct": 8.9
+      "rss_mb": 110.8,
+      "cpu_pct": 1.1
     },
     {
       "t": 20,
-      "conns": 2999,
+      "conns": 3000,
       "rooms": 400,
-      "rss_mb": 100.1,
-      "cpu_pct": 8.4
+      "rss_mb": 110.8,
+      "cpu_pct": 0.1
     },
     {
       "t": 25,
-      "conns": 2999,
+      "conns": 3000,
       "rooms": 400,
-      "rss_mb": 95.9,
-      "cpu_pct": 8
+      "rss_mb": 112.2,
+      "cpu_pct": 0.3
     }
   ],
-  "peak_connections": 2999,
-  "peak_rss_mb": 109.1,
-  "peak_cpu_pct": 9.7,
-  "wall_ms": 44750
+  "peak_connections": 3000,
+  "peak_rss_mb": 119.7,
+  "peak_cpu_pct": 14.8,
+  "wall_ms": 43146
 }
