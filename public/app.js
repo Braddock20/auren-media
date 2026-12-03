@@ -98,7 +98,10 @@ function connect(roomId, token, role) {
       m.peers.forEach((p) => addPeer(p));
       if (state.role === 'host') startLocal();
       renderPeers();
-    } else if (m.t === 'peer-joined') { addPeer(m.peer); renderPeers(); log('<b>' + m.peer.name + '</b> joined'); }
+    } else if (m.t === 'peer-joined') {
+      addPeer(m.peer); renderPeers(); log('<b>' + m.peer.name + '</b> joined');
+      if (state.role === 'host') send({ t: 'host', data: { cam: !!state.local, error: state.camError || null } });
+    }
     else if (m.t === 'peer-left') { dropPeer(m.peerId); renderPeers(); }
     else if (m.t === 'signal') { onSignal(m.from, m.data); }
     else if (m.t === 'chat') { log('<b>' + m.msg.display_name + ':</b> ' + escapeHtml(m.msg.body)); }

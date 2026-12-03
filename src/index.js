@@ -373,7 +373,7 @@ wss.on('connection', (ws, req) => {
       const msg = await S.addChat({ room_id: roomId, peer_id: peerId, display_name: name, body });
       broadcast(room, { t: 'chat', msg });
     } else if (m.t === 'host' && role === 'host') {
-      broadcast(room, { t: 'host', data: m.data });
+      broadcast(room, { t: 'host', data: m.data }, peerId);
     } else if (m.t === 'net') {
       peer.net = { up: +(m.up || 0), down: +(m.down || 0), rtt: +(m.rtt || 0) };
       // Uplink admission control is opt-in: a host that measured 0 Mbps (nothing sent yet)
