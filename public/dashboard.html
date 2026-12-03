@@ -18,6 +18,12 @@
 <header><h1>AUREN MEDIA <span style="color:var(--dim)">capacity dashboard</span></h1><div id="live" class="muted" style="margin-top:4px"></div></header>
 <div class="wrap">
   <div class="cards" id="cards"></div>
+  <div class="panel"><h3 style="margin-top:0">Edge keepalive</h3>
+    <div class="kv"><span class="muted">last edge heartbeat</span><span id="edge">-</span></div>
+    <div class="kv"><span class="muted">heartbeat age</span><span id="edgeAge">-</span></div>
+    <div class="kv"><span class="muted">always-on window</span><span>07:00-23:00 MSK</span></div>
+    <div class="kv"><span class="muted">keepalive source</span><span>GitHub Actions / 10 min</span></div>
+  </div>
   <div class="panel"><h3 style="margin-top:0">Live rooms</h3><table id="rooms"><thead><tr><th>id</th><th>title</th><th>hosts</th><th>viewers</th><th>capacity</th></tr></thead><tbody></tbody></table></div>
   <div class="panel"><h3 style="margin-top:0">Capacity utilization</h3><div id="util"></div></div>
   <div class="panel"><h3 style="margin-top:0">History (server-reported)</h3><table id="hist"><thead><tr><th>time</th><th>rooms</th><th>hosts</th><th>viewers</th><th>conns</th><th>rss mb</th><th>cpu %</th></tr></thead><tbody></tbody></table></div>
@@ -40,6 +46,10 @@ async function tick(){
     return '<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between"><span>'+k+'</span><span>'+v+' / '+max+'</span></div><div class="bar"><i style="width:'+pct+'%"></i></div></div>';
   }).join('');
   document.querySelector('#hist tbody').innerHTML = (s.history||[]).map(h=>'<tr><td>'+new Date(h.ts).toISOString().slice(11,19)+'</td><td>'+h.rooms+'</td><td>'+h.hosts+'</td><td>'+h.viewers+'</td><td>'+h.connections+'</td><td>'+h.rss_mb+'</td><td>'+h.cpu_pct+'</td></tr>').join('')||'<tr><td colspan=7 class="muted">no samples yet</td></tr>';
+  const edge = s.edge || null;
+  document.getElementById('edge').textContent = edge ? (edge.note || 'edge') : 'not reporting yet';
+  document.getElementById('edge').className = edge ? 'ok' : 'warn';
+  document.getElementById('edgeAge').textContent = s.edge_age_s != null ? s.edge_age_s + ' s ago' : '-';
   document.getElementById('live').textContent = 'updated ' + new Date().toISOString();
 }
 tick(); setInterval(tick, 5000);
