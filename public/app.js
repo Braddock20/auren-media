@@ -5,7 +5,8 @@ const state = {
   token: qs.get('token') || '', self: null, peers: new Map(), pcs: new Map(),
   local: null, iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }],
   stats: { rtt: 0, kbps: 0, loss: 0 }, reconnect: 0, closed: false,
-  peerNet: {}, sentBytes: 0, lastSent: 0, upMbps: 0, screenTrack: null, enforceUplink: false
+  peerNet: {}, sentBytes: 0, lastSent: 0, upMbps: 0, screenTrack: null, enforceUplink: false,
+  sessionStart: 0
 };
 const $ = (id) => document.getElementById(id);
 
@@ -68,7 +69,14 @@ function connect(roomId, token, role) {
   } catch (e) {}
   const ws = new WebSocket(proto + '://' + location.host + q);
   state.ws = ws;
-  ws.onopen = () => { setStatus('connected', 'var(--ok)'); state.reconnect = 0; reportNet(); };
+  ws.onopen = () => {
+    setStatus('connected', 'var(--ok)'); state.reconnect = 0; reportNet();
+    if (!state.sessionStart) state.sessionStart = Date.now();
+    setInterval(() => {
+      const mins = Math.round((Date.now() - state.sessionStart) / 60000);
+      const el = document.getElementById('sUptime'); if (el) el.textContent = mins + ' min';
+    }, 10000);
+  };
   ws.onclose = () => {
     if (state.closed) return;
     setStatus('reconnecting', 'var(--warn)');
@@ -251,6 +259,11 @@ async function adaptBitrate() {
     } catch (e) {}
   }
 }
+// Render free instances sleep after 15 idle minutes and the idle timer counts inbound
+// HTTP requests. A visible stream therefore keeps itself alive with a cheap ping every
+// 5 minutes - this is what lets a broadcast run for hours without a paid service.
+setInterval(() => { fetch('/api/ping').catch(() => {}); }, 5 * 60 * 1000);
+
 function reportNet() {
   const conn = navigator.connection || {};
   send({ t: 'net', up: state.upMbps || 0, down: conn.downlink || 0, rtt: state.stats.rtt || 0, enforce: state.enforceUplink });
