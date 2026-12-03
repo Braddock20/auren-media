@@ -1,0 +1,14 @@
+{
+  "name": "auren-media",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Auren Media streaming core - API, signaling, chat, capacity metering",
+  "scripts": {
+    "start": "node src/index.js",
+    "migrate": "node src/migrate.js",
+    "loadtest": "node test/load.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": { "pg": "^8.13.1", "ws": "^8.18.0" }
+}

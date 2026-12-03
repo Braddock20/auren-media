@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Auren Media - Streaming Core</title>
+<style>
+ :root{--bg:#0b0f17;--panel:#141a26;--line:#232c3d;--txt:#e7ecf5;--dim:#8b98b0;--ok:#39d98a;--warn:#ffb84d;--bad:#ff5c6c;--acc:#4c8dff}
+ *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.5 ui-sans-serif,system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+ header{padding:14px 20px;border-bottom:1px solid var(--line);display:flex;gap:14px;align-items:center;flex-wrap:wrap}
+ h1{font-size:16px;margin:0;letter-spacing:.3px} .pill{padding:3px 10px;border-radius:999px;background:var(--panel);border:1px solid var(--line);font-size:12px;color:var(--dim)}
+ main{display:grid;grid-template-columns:1fr 320px;gap:14px;padding:14px;max-width:1200px;margin:0 auto}
+ .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+ video{width:100%;background:#000;border-radius:8px;aspect-ratio:16/9;object-fit:contain}
+ #grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px}
+ .peer{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#000}
+ .peer .meta{padding:4px 8px;font-size:12px;color:var(--dim);display:flex;justify-content:space-between}
+ button{background:var(--acc);color:#fff;border:0;padding:8px 14px;border-radius:7px;cursor:pointer;font-weight:600}
+ button.ghost{background:transparent;border:1px solid var(--line);color:var(--txt)} input,select{background:#0e1420;border:1px solid var(--line);color:var(--txt);padding:8px;border-radius:7px;width:100%}
+ .row{display:flex;gap:8px;margin-bottom:8px} .row>*{flex:1}
+ #chat{height:230px;overflow-y:auto;font-size:13px;border:1px solid var(--line);border-radius:8px;padding:8px;background:#0e1420}
+ #chat b{color:var(--acc)} .muted{color:var(--dim)} .kv{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding:6px 0}
+ code{background:#0e1420;padding:1px 5px;border-radius:4px;font-size:12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>AUREN MEDIA <span class="muted">streaming core</span></h1>
+  <span class="pill" id="status">connecting</span>
+  <span class="pill" id="roomTag"></span>
+  <span class="pill" id="netTag">ice: -</span>
+  <span class="pill" id="bitTag">kbps: -</span>
+  <button class="ghost" onclick="location.href='/dashboard.html'">dashboard</button>
+</header>
+<main>
+  <section>
+    <div class="panel" id="setup">
+      <div class="row">
+        <input id="name" placeholder="display name" />
+        <select id="roomSel"></select>
+      </div>
+      <div class="row">
+        <button onclick="hostBroadcast()">Create room + go live</button>
+        <button class="ghost" onclick="joinSelected()">Join as viewer</button>
+      </div>
+      <div class="row">
+        <input id="roomId" placeholder="room id (to join)" />
+        <input id="roomTok" placeholder="password / host token" />
+        <select id="roleSel"><option value="viewer">viewer</option><option value="host">host</option></select>
+      </div>
+      <div class="row"><button class="ghost" onclick="joinById()">Join by id</button>
+      <button class="ghost" onclick="leave()">Leave</button></div>
+      <p class="muted">Mesh topology: each host publishes directly to every viewer (up to the room peer cap).
+      Simulcast + adaptive bitrate keep the uplink bounded. Drop in a TURN server via ICE_SERVERS to relay.</p>
+    </div>
+    <div id="grid" style="margin-top:14px"></div>
+  </section>
+  <aside>
+    <div class="panel"><h3 style="margin:0 0 8px">Participants</h3><div id="peers" class="muted">none</div></div>
+    <div class="panel" style="margin-top:14px"><h3 style="margin:0 0 8px">Chat</h3><div id="chat"></div>
+      <div class="row" style="margin-top:8px"><input id="chatInput" placeholder="message" onkeydown="if(event.key==='Enter')sendChat()"/></div>
+      <button class="ghost" onclick="sendChat()">send</button></div>
+    <div class="panel" style="margin-top:14px"><h3 style="margin:0 0 8px">Session</h3>
+      <div class="kv"><span class="muted">room</span><span id="sRoom">-</span></div>
+      <div class="kv"><span class="muted">peer id</span><span id="sPeer">-</span></div>
+      <div class="kv"><span class="muted">role</span><span id="sRole">-</span></div>
+      <div class="kv"><span class="muted">ice state</span><span id="sIce">-</span></div>
+      <div class="kv"><span class="muted">rtt</span><span id="sRtt">-</span></div>
+    </div>
+  </aside>
+</main>
+<script src="/app.js"></script>
+</body>
+</html>

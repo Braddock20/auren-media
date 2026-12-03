@@ -1,0 +1,376 @@
+import http from 'node:http';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { WebSocketServer } from 'ws';
+import { initDb, migrate, q } from './db.js';
+import * as S from './store.js';
+
+const CFG = {
+  port: +(process.env.PORT || 10000),
+  jwt: process.env.JWT_SECRET || 'auren-dev-secret-change-me',
+  db: process.env.DATABASE_URL || '',
+  b2KeyId: process.env.B2_KEY_ID || '',
+  b2AppKey: process.env.B2_APPLICATION_KEY || '',
+  b2Bucket: process.env.B2_BUCKET || 'auren-recordings',
+  maxRooms: +(process.env.MAX_ROOMS || 2000),
+  maxViewersPerRoom: +(process.env.MAX_VIEWERS_PER_ROOM || 50),
+  maxPeersPerRoom: +(process.env.MAX_PEERS_PER_ROOM || 6),
+  maxHostsPerRoom: +(process.env.MAX_HOSTS_PER_ROOM || 3),
+  roomIdleMs: +(process.env.ROOM_IDLE_MS || 900000),
+  maxBodyBytes: +(process.env.MAX_BODY_BYTES || 8000000),
+  iceServers: JSON.parse(process.env.ICE_SERVERS || JSON.stringify([
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' }
+  ]))
+};
+
+const rooms = new Map();
+const started = Date.now();
+let b2Auth = null;
+
+/* ---------- helpers ---------- */
+const b64u = (b) => Buffer.from(b).toString('base64url');
+const now = () => Date.now();
+function signJWT(payload, secret = CFG.jwt) {
+  const h = b64u(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const p = b64u(JSON.stringify(payload));
+  const s = crypto.createHmac('sha256', secret).update(h + '.' + p).digest('base64url');
+  return h + '.' + p + '.' + s;
+}
+function verifyJWT(tok, secret = CFG.jwt) {
+  const parts = String(tok || '').split('.');
+  if (parts.length !== 3) return null;
+  const [h, p, s] = parts;
+  const exp = crypto.createHmac('sha256', secret).update(h + '.' + p).digest('base64url');
+  if (exp !== s) return null;
+  try {
+    const payload = JSON.parse(Buffer.from(p, 'base64url').toString());
+    if (payload.exp && payload.exp * 1000 < Date.now()) return null;
+    return payload;
+  } catch { return null; }
+}
+function hashPassword(pw) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.scryptSync(pw, salt, 32).toString('hex');
+  return { salt, hash };
+}
+function checkPassword(pw, salt, hash) {
+  try { return crypto.scryptSync(pw, salt, 32).toString('hex') === hash; }
+  catch { return false; }
+}
+function rid(n = 10) { return crypto.randomBytes(n).toString('base64url').slice(0, n); }
+function json(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'content-length': Buffer.byteLength(body) });
+  res.end(body);
+}
+async function readBody(req) {
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > CFG.maxBodyBytes) throw new Error('body too large');
+    chunks.push(c);
+  }
+  const raw = Buffer.concat(chunks).toString('utf8');
+  if (!raw) return {};
+  try { return JSON.parse(raw); } catch { return { _raw: raw }; }
+}
+function cpuPct() {
+  const u = process.cpuUsage();
+  const t = Date.now() - started;
+  const elapsed = t / 1000; const cpuSeconds = (u.user + u.system) / 1e6; return +(elapsed > 0 ? (cpuSeconds / elapsed * 100) : 0).toFixed(1);
+}
+function rssMb() { return +(process.memoryUsage().rss / 1048576).toFixed(1); }
+
+/* ---------- room state ---------- */
+function newRoom({ title, privacy, password, hostToken, owner_user_id, maxViewers, maxPeers }) {
+  return {
+    id: rid(10), title: title || 'Untitled room', privacy: privacy || 'public', password: password || null,
+    hostToken, owner_user_id: owner_user_id || null, maxViewers: maxViewers || CFG.maxViewersPerRoom,
+    maxPeers: maxPeers || CFG.maxPeersPerRoom, status: 'live', createdAt: now(),
+    peers: new Map(), chat: []
+  };
+}
+function roomStats() {
+  let hosts = 0, viewers = 0, peers = 0;
+  for (const r of rooms.values()) {
+    for (const p of r.peers.values()) {
+      peers++;
+      if (p.role === 'host') hosts++; else viewers++;
+    }
+  }
+  return { rooms: rooms.size, hosts, viewers, peers, connections: peers };
+}
+function liveRooms() {
+  return [...rooms.values()].filter((r) => r.status === 'live');
+}
+
+/* ---------- B2 (optional recording storage) ---------- */
+async function b2Authorize() {
+  if (!CFG.b2KeyId || !CFG.b2AppKey) return null;
+  if (b2Auth && b2Auth.expires > Date.now() + 60000) return b2Auth;
+  const r = await fetch('https://api.backblazeb2.com/b2api/v2/b2_authorize_account', {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Basic ' + Buffer.from(CFG.b2KeyId + ':' + CFG.b2AppKey).toString('base64') },
+    body: '{}'
+  });
+  const j = await r.json();
+  if (!j.authorizationToken) { console.error('[b2] auth failed', JSON.stringify(j).slice(0, 200)); return null; }
+  b2Auth = { token: j.authorizationToken, apiUrl: j.apiUrl, expires: Date.now() + 23 * 3600 * 1000 };
+  return b2Auth;
+}
+async function b2Call(path, body) {
+  const a = await b2Authorize();
+  if (!a) return null;
+  const r = await fetch(a.apiUrl + path, { method: 'POST', headers: { 'content-type': 'application/json', authorization: a.token }, body: JSON.stringify(body || {}) });
+  return await r.json();
+}
+async function b2EnsureBucket() {
+  const found = await b2Call('/b2api/v2/b2_list_buckets', { accountId: CFG.b2KeyId });
+  if (found && found.buckets) {
+    const b = found.buckets.find((x) => x.bucketName === CFG.b2Bucket);
+    if (b) return b.bucketId;
+  }
+  const created = await b2Call('/b2api/v2/b2_create_bucket', { accountId: CFG.b2KeyId, bucketName: CFG.b2Bucket, bucketType: 'allPrivate' });
+  return created ? created.bucketId : null;
+}
+async function b2Upload(name, buf) {
+  const bucketId = await b2EnsureBucket();
+  if (!bucketId) return null;
+  const sha1 = crypto.createHash('sha1').update(buf).digest('hex');
+  const auth = await b2Call('/b2api/v2/b2_get_upload_url', { bucketId });
+  if (!auth || !auth.uploadUrl) return null;
+  const r = await fetch(auth.uploadUrl, { method: 'POST', headers: { 'content-type': 'application/b2a-file', 'x-bz-file-name': encodeURIComponent(name), 'x-bz-content-sha1': sha1, authorization: auth.authorizationToken }, body: buf });
+  const j = await r.json();
+  return j.fileId ? { fileId: j.fileId, bucket: CFG.b2Bucket, name } : null;
+}
+
+/* ---------- HTTP API ---------- */
+const PUBLIC = new URL('./public/', import.meta.url).pathname;
+const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml' };
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, 'http://x');
+  const p = url.pathname;
+  try {
+    if (req.method === 'OPTIONS') { res.writeHead(204, { 'access-control-allow-origin': '*', 'access-control-allow-methods': '*', 'access-control-allow-headers': '*' }); return res.end(); }
+
+    if (p === '/health') {
+      const db = await q('SELECT 1 AS ok', []);
+      return json(res, 200, { ok: true, uptime_s: Math.round((Date.now() - started) / 1000), db: !!db, rooms: rooms.size });
+    }
+    if (p === '/metrics') {
+      const s = roomStats();
+      return json(res, 200, { ...s, rss_mb: rssMb(), cpu_pct: cpuPct(), uptime_s: Math.round((Date.now() - started) / 1000), limits: { maxRooms: CFG.maxRooms, maxViewersPerRoom: CFG.maxViewersPerRoom, maxPeersPerRoom: CFG.maxPeersPerRoom, maxHostsPerRoom: CFG.maxHostsPerRoom } });
+    }
+    if (p === '/api/stats') {
+      const s = roomStats();
+      const hist = await q('SELECT ts,rooms,hosts,viewers,connections,rss_mb,cpu_pct FROM infra_stats ORDER BY ts DESC LIMIT 60', []);
+      return json(res, 200, { live: s, history: hist ? hist.rows : [], limits: { maxRooms: CFG.maxRooms, maxViewersPerRoom: CFG.maxViewersPerRoom, maxPeersPerRoom: CFG.maxPeersPerRoom } });
+    }
+
+    if (p.startsWith('/api/auth/')) {
+      const body = await readBody(req);
+      if (p === '/api/auth/register') {
+        if (!body.email || !body.password || !body.display_name) return json(res, 400, { error: 'email, password, display_name required' });
+        if (String(body.password).length < 8) return json(res, 400, { error: 'password must be at least 8 characters' });
+        const ex = await S.findUserByEmail(body.email);
+        if (ex) return json(res, 409, { error: 'email already registered' });
+        const { salt, hash } = hashPassword(body.password);
+        const u = await S.createUser(body.email, hash, salt, body.display_name);
+        return json(res, 201, { user: { id: u.id, email: u.email, display_name: u.display_name }, token: signJWT({ sub: u.id, email: u.email, name: u.display_name, exp: Math.floor(Date.now() / 1000) + 86400 * 7 }) });
+      }
+      if (p === '/api/auth/login') {
+        const u = await S.findUserByEmail(body.email || '');
+        if (!u || !u.password_hash || !checkPassword(body.password || '', u.salt, u.password_hash)) return json(res, 401, { error: 'invalid credentials' });
+        return json(res, 200, { user: { id: u.id, email: u.email, display_name: u.display_name }, token: signJWT({ sub: u.id, email: u.email, name: u.display_name, exp: Math.floor(Date.now() / 1000) + 86400 * 7 }) });
+      }
+    }
+
+    if (p === '/api/me') {
+      const tok = (req.headers.authorization || '').replace('Bearer ', '');
+      const pay = verifyJWT(tok);
+      if (!pay) return json(res, 401, { error: 'invalid or expired token' });
+      return json(res, 200, { user: pay });
+    }
+
+    if (p === '/api/rooms' && req.method === 'POST') {
+      const tok = (req.headers.authorization || '').replace('Bearer ', '');
+      const pay = verifyJWT(tok);
+      if (!pay) return json(res, 401, { error: 'auth required' });
+      if (rooms.size >= CFG.maxRooms) return json(res, 503, { error: 'server at room capacity', limit: CFG.maxRooms });
+      const body = await readBody(req);
+      const hostToken = rid(24);
+      const room = newRoom({ title: body.title, privacy: body.privacy, password: body.password, hostToken, owner_user_id: pay.sub, maxViewers: +(body.maxViewers || CFG.maxViewersPerRoom), maxPeers: +(body.maxPeers || CFG.maxPeersPerRoom) });
+      rooms.set(room.id, room);
+      await S.createRoom(room);
+      return json(res, 201, { room: { id: room.id, title: room.title, privacy: room.privacy, maxViewers: room.maxViewers, maxPeers: room.maxPeers, createdAt: room.createdAt }, hostToken });
+    }
+    if (p === '/api/rooms' && req.method === 'GET') {
+      const list = await S.listRooms(50);
+      const live = liveRooms().map((r) => ({ id: r.id, title: r.title, privacy: r.privacy, maxViewers: r.maxViewers, maxPeers: r.maxPeers, viewers: [...r.peers.values()].filter((x) => x.role === 'viewer').length, hosts: [...r.peers.values()].filter((x) => x.role === 'host').length }));
+      return json(res, 200, { rooms: live, persisted: list });
+    }
+
+    const m = p.match(/^\/api\/rooms\/([A-Za-z0-9_-]+)(\/[a-z]+)?$/);
+    if (m) {
+      const room = rooms.get(m[1]);
+      const dbRoom = room || await S.getRoom(m[1]);
+      if (!dbRoom) return json(res, 404, { error: 'room not found' });
+      const action = m[2] || '';
+      if (action === '' && req.method === 'GET') {
+        const parts = await S.listParticipants(m[1]);
+        return json(res, 200, { room: { id: dbRoom.id, title: dbRoom.title, privacy: dbRoom.privacy, maxViewers: dbRoom.maxViewers, maxPeers: dbRoom.maxPeers, status: dbRoom.status }, participants: parts, live: room ? [...room.peers.values()].map((x) => ({ peerId: x.peerId, name: x.name, role: x.role })) : [] });
+      }
+      if (action === '/chat') {
+        const c = await S.recentChat(m[1], 50);
+        return json(res, 200, { chat: c });
+      }
+      if (action === '/end' && req.method === 'POST') {
+        const body = await readBody(req);
+        const bodyTok = body.hostToken;
+        if (room && bodyTok !== room.hostToken) return json(res, 403, { error: 'host token required' });
+        if (room) { for (const peer of room.peers.values()) { try { peer.ws.send(JSON.stringify({ t: 'room-ended' })); peer.ws.close(); } catch {} } rooms.delete(room.id); }
+        await S.endRoom(m[1]);
+        await S.logModeration({ room_id: m[1], action: 'room_ended' });
+        return json(res, 200, { ok: true });
+      }
+      if (action === '/moderate' && req.method === 'POST') {
+        const body = await readBody(req);
+        if (room && body.hostToken !== room.hostToken) return json(res, 403, { error: 'host token required' });
+        const target = body.peerId;
+        const peer = room ? room.peers.get(target) : null;
+        if (peer) {
+          if (body.action === 'kick') { try { peer.ws.send(JSON.stringify({ t: 'kicked', reason: body.reason || 'moderation' })); peer.ws.close(); } catch {} }
+          if (body.action === 'mute') { try { peer.ws.send(JSON.stringify({ t: 'muted' })); } catch {} }
+        }
+        await S.logModeration({ room_id: m[1], action: body.action || 'unknown', target_peer_id: target, detail: body.reason || null });
+        return json(res, 200, { ok: true, acted: !!peer });
+      }
+      if (action === '/recording' && req.method === 'POST') {
+        const body = await readBody(req);
+        if (room && body.hostToken !== room.hostToken) return json(res, 403, { error: 'host token required' });
+        if (!body.data) return json(res, 400, { error: 'data required (base64)' });
+        const buf = Buffer.from(body.data, 'base64');
+        const out = await b2Upload('room-' + m[1] + '-' + Date.now() + '.webm', buf);
+        if (!out) return json(res, 503, { error: 'object storage unavailable' });
+        return json(res, 201, out);
+      }
+    }
+
+    // static
+    let file = p === '/' ? '/index.html' : p;
+    const fp = path.join(PUBLIC, path.normalize(file).replace(/^([.]{2}[\/])+/, ''));
+    if (fp.startsWith(PUBLIC) && fs.existsSync(fp) && fs.statSync(fp).isFile()) {
+      const ext = path.extname(fp);
+      res.writeHead(200, { 'content-type': MIME[ext] || 'application/octet-stream', 'cache-control': 'no-cache' });
+      return fs.createReadStream(fp).pipe(res);
+    }
+    return json(res, 404, { error: 'not found' });
+  } catch (e) {
+    console.error('[http]', e);
+    return json(res, 500, { error: String(e.message || e) });
+  }
+});
+
+/* ---------- signaling ---------- */
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1024 * 256 });
+
+wss.on('connection', (ws, req) => {
+  const url = new URL(req.url, 'http://x');
+  const roomId = url.searchParams.get('room');
+  const token = url.searchParams.get('token');
+  const name = (url.searchParams.get('name') || 'guest').slice(0, 40);
+  const role = url.searchParams.get('role') === 'host' ? 'host' : 'viewer';
+  const peerId = rid(8);
+  const room = rooms.get(roomId);
+  if (!room || room.status !== 'live') { ws.send(JSON.stringify({ t: 'error', error: 'room_not_found' })); return ws.close(); }
+  if (role === 'host') {
+    if (token !== room.hostToken) { ws.send(JSON.stringify({ t: 'error', error: 'bad_host_token' })); return ws.close(); }
+    const hosts = [...room.peers.values()].filter((x) => x.role === 'host').length;
+    if (hosts >= CFG.maxHostsPerRoom) { ws.send(JSON.stringify({ t: 'error', error: 'host_limit' })); return ws.close(); }
+  } else {
+    if (room.privacy === 'private' && token !== room.password) { ws.send(JSON.stringify({ t: 'error', error: 'bad_password' })); return ws.close(); }
+    const viewers = [...room.peers.values()].filter((x) => x.role === 'viewer').length;
+    if (viewers >= room.maxViewers) { ws.send(JSON.stringify({ t: 'error', error: 'room_full' })); return ws.close(); }
+  }
+  if (room.peers.size >= room.maxPeers + CFG.maxHostsPerRoom) { ws.send(JSON.stringify({ t: 'error', error: 'peer_limit' })); return ws.close(); }
+
+  const sessionToken = rid(16);
+  const peer = { peerId, ws, name, role, sessionToken, joinedAt: now(), lastSeen: now() };
+  room.peers.set(peerId, peer);
+  S.upsertParticipant({ room_id: roomId, user_id: null, peer_id: peerId, role, display_name: name, session_token: sessionToken });
+
+  const peers = [...room.peers.values()].filter((x) => x.peerId !== peerId).map((x) => ({ peerId: x.peerId, name: x.name, role: x.role }));
+  ws.send(JSON.stringify({ t: 'joined', self: { peerId, role, name, sessionToken }, peers, iceServers: CFG.iceServers, room: { id: room.id, maxPeers: room.maxPeers } }));
+  broadcast(room, { t: 'peer-joined', peer: { peerId, name, role } }, peerId);
+
+  ws.on('message', async (raw) => {
+    let m; try { m = JSON.parse(raw.toString()); } catch { return; }
+    peer.lastSeen = now();
+    if (m.t === 'signal' && m.to) {
+      const target = room.peers.get(m.to);
+      if (target && target.ws.readyState === 1) target.ws.send(JSON.stringify({ t: 'signal', from: peerId, data: m.data }));
+    } else if (m.t === 'chat' && typeof m.text === 'string') {
+      const body = m.text.slice(0, 500);
+      const msg = await S.addChat({ room_id: roomId, peer_id: peerId, display_name: name, body });
+      broadcast(room, { t: 'chat', msg });
+    } else if (m.t === 'host' && role === 'host') {
+      broadcast(room, { t: 'host', data: m.data });
+    } else if (m.t === 'ping') {
+      ws.send(JSON.stringify({ t: 'pong', ts: now() }));
+    } else if (m.t === 'bye') {
+      ws.close();
+    }
+  });
+  ws.on('close', async () => {
+    room.peers.delete(peerId);
+    await S.removeParticipant(roomId, peerId);
+    broadcast(room, { t: 'peer-left', peerId });
+  });
+  ws.on('error', () => {});
+});
+
+function broadcast(room, obj, exceptPeer) {
+  const raw = JSON.stringify(obj);
+  for (const p of room.peers.values()) {
+    if (p.peerId === exceptPeer) continue;
+    if (p.ws.readyState === 1) { try { p.ws.send(raw); } catch {} }
+  }
+}
+
+/* ---------- background workers ---------- */
+setInterval(() => {
+  const s = roomStats();
+  S.recordStats({ rooms: s.rooms, hosts: s.hosts, viewers: s.viewers, connections: s.connections, rss_mb: rssMb(), cpu_pct: cpuPct() });
+}, 30000);
+
+setInterval(async () => {
+  for (const r of liveRooms()) {
+    const nowMs = now();
+    for (const p of r.peers.values()) {
+      if (nowMs - p.lastSeen > 90000) { try { p.ws.close(); } catch {} r.peers.delete(p.peerId); }
+    }
+    if (r.peers.size === 0 && nowMs - r.createdAt > CFG.roomIdleMs) {
+      rooms.delete(r.id);
+      await S.endRoom(r.id);
+      await S.logModeration({ room_id: r.id, action: 'auto_cleanup' });
+    }
+  }
+}, 30000);
+
+const heartbeat = setInterval(() => {
+  for (const r of rooms.values()) for (const p of r.peers.values()) {
+    if (p.ws.readyState === 1) { try { p.ws.send(JSON.stringify({ t: 'ping', ts: now() })); } catch {} }
+  }
+}, 25000);
+
+initDb(CFG.db);
+migrate().catch((e) => console.error('[migrate]', e.message));
+
+server.listen(CFG.port, '0.0.0.0', () => {
+  console.log('[auren] listening on', CFG.port, '| db:', CFG.db ? 'configured' : 'memory mode', '| rooms:', rooms.size);
+});
+
+process.on('SIGTERM', () => { clearInterval(heartbeat); server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 3000); });
