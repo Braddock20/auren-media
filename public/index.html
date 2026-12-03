@@ -21,6 +21,15 @@
  #chat{height:230px;overflow-y:auto;font-size:13px;border:1px solid var(--line);border-radius:8px;padding:8px;background:#0e1420}
  #chat b{color:var(--acc)} .muted{color:var(--dim)} .kv{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding:6px 0}
  code{background:#0e1420;padding:1px 5px;border-radius:4px;font-size:12px}
+ .banner{display:none;padding:10px 12px;border-radius:8px;margin-bottom:12px;font-size:13px;white-space:pre-wrap}
+ .banner.bad{background:#3a1620;border:1px solid #7d2434;color:#ffc2ca}
+ .banner.warn{background:#3a2c12;border:1px solid #7d5f24;color:#ffe0ad}
+ .banner.ok{background:#12321f;border:1px solid #24734a;color:#b6f2d2}
+ .peer{position:relative}
+ .ov{position:absolute;top:6px;left:6px;padding:2px 8px;border-radius:999px;font-size:11px;background:rgba(0,0,0,.6);color:#cfd8e6}
+ .ov.ok{background:rgba(57,217,138,.22);color:#9df0c4}.ov.warn{background:rgba(255,184,77,.22);color:#ffd9a3}.ov.bad{background:rgba(255,92,108,.24);color:#ffb3bb}
+ button.mini{padding:1px 6px;font-size:11px;border-radius:5px;background:#22304a;margin-left:6px}
+ #diagData{font-family:ui-monospace,Menlo,monospace;font-size:11px;color:#9fb0c9;white-space:pre-wrap;word-break:break-all}
 </style>
 </head>
 <body>
@@ -34,6 +43,7 @@
 </header>
 <main>
   <section>
+    <div class="banner" id="banner"></div>
     <div class="panel" id="setup">
       <div class="row">
         <input id="name" placeholder="display name" />
@@ -65,6 +75,7 @@
     <div class="panel" style="margin-top:14px"><h3 style="margin:0 0 8px">Chat</h3><div id="chat"></div>
       <div class="row" style="margin-top:8px"><input id="chatInput" placeholder="message" onkeydown="if(event.key==='Enter')sendChat()"/></div>
       <button class="ghost" onclick="sendChat()">send</button></div>
+    <div class="panel" style="margin-top:14px"><h3 style="margin:0 0 8px">Diagnostics</h3><div id="diagData">-</div></div>
     <div class="panel" style="margin-top:14px"><h3 style="margin:0 0 8px">Session</h3>
       <div class="kv"><span class="muted">room</span><span id="sRoom">-</span></div>
       <div class="kv"><span class="muted">peer id</span><span id="sPeer">-</span></div>

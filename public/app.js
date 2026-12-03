@@ -6,7 +6,7 @@ const state = {
   local: null, iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }],
   stats: { rtt: 0, kbps: 0, loss: 0 }, reconnect: 0, closed: false,
   peerNet: {}, sentBytes: 0, lastSent: 0, upMbps: 0, screenTrack: null, enforceUplink: false,
-  sessionStart: 0
+  sessionStart: 0, camPromise: null, camError: null
 };
 const $ = (id) => document.getElementById(id);
 
@@ -89,6 +89,8 @@ function connect(roomId, token, role) {
     const m = JSON.parse(ev.data);
     if (m.t === 'joined') {
       state.self = m.self; state.iceServers = m.iceServers || state.iceServers;
+      const hasHost = (m.peers || []).some((x) => x.role === 'host');
+      if (!hasHost && state.role === 'viewer') setBanner('Waiting for the broadcaster to join this room. Nothing to show yet.', 'warn');
       $('roomTag').textContent = 'room ' + roomId;
       $('sRoom').textContent = roomId; $('sPeer').textContent = m.self.peerId; $('sRole').textContent = m.self.role;
       try { sessionStorage.setItem('auren_resume', JSON.stringify({ room: roomId, peerId: m.self.peerId, sessionToken: m.self.sessionToken })); } catch (e) {}
@@ -111,17 +113,66 @@ function connect(roomId, token, role) {
     else if (m.t === 'room-ended') { setStatus('room ended', 'var(--bad)'); }
   };
 }
+function updateDiag(peerId, pc) {
+  const el = document.getElementById('diag');
+  if (!el) return;
+  const d = document.getElementById('diagData') || el;
+  pc.getStats().then((st) => {
+    let pair = null, inbound = null;
+    st.forEach((r) => {
+      if (r.type === 'candidate-pair' && r.state === 'succeeded' && (r.nominated || r.selected)) pair = r;
+      if (r.type === 'inbound-rtp') inbound = r;
+    });
+    const lines = [
+      'peer ' + peerId + ' | ' + pc.connectionState + ' / ' + pc.iceConnectionState + ' | ' + pc.signalingState,
+      pair ? ('route: ' + (pair.localCandidateId || '?') + ' <-> ' + (pair.remoteCandidateId || '?') + ' rtt ' + (pair.currentRoundTripTime ? Math.round(pair.currentRoundTripTime * 1000) : '?') + 'ms') : 'route: gathering...',
+      inbound ? ('inbound video bytes: ' + (inbound.bytesReceived || 0) + ' | frames: ' + (inbound.framesDecoded || 0)) : 'inbound: none yet',
+      'candidates: ' + (pc.getStats ? 'see browser console' : 'n/a')
+    ];
+    d.textContent = lines.join(String.fromCharCode(10));
+  }).catch(() => {});
+}
 function escapeHtml(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 
 /* ---- peers / mesh ---- */
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest && ev.target.closest('button[data-pid]');
+  if (b) retryPeer(b.dataset.pid);
+});
+function setTileStatus(peerId, text, kind) {
+  const el = document.getElementById('st_' + peerId);
+  if (el) { el.textContent = text; el.className = 'ov ' + (kind || ''); }
+}
 function addPeer(p) {
   if (state.peers.has(p.peerId)) return;
   state.peers.set(p.peerId, p);
   const el = document.createElement('div'); el.className = 'peer';
   el.id = 'v_' + p.peerId;
-  el.innerHTML = '<video id="video_' + p.peerId + '" autoplay playsinline muted></video><div class="meta"><span>' + escapeHtml(p.name) + '</span><span id="meta_' + p.peerId + '">-</span></div>';
+  el.innerHTML = '<video id="video_' + p.peerId + '" autoplay playsinline muted></video>' +
+    '<div class="ov" id="st_' + p.peerId + '">connecting...</div>' +
+    '<div class="meta"><span>' + escapeHtml(p.name) + '</span><span id="meta_' + p.peerId + '">-</span>' +
+    '<button class="mini" data-pid="' + p.peerId + '">retry</button></div>';
   $('grid').appendChild(el);
   if (state.role === 'host') makeOffer(p.peerId);
+  else {
+    // the viewer starts a fallback offer if the host's offer never arrives
+    setTimeout(() => {
+      const pc = state.pcs.get(p.peerId);
+      if (!pc || pc.signalingState === 'have-local-offer') { try { viewerOffer(p.peerId); } catch (e) {} }
+    }, 6000);
+  }
+}
+async function viewerOffer(peerId) {
+  const pc = state.pcs.get(peerId) || newPC(peerId);
+  await negotiate(pc, peerId);
+}
+function retryPeer(peerId) {
+  const pc = state.pcs.get(peerId);
+  if (pc) { try { pc.close(); } catch (e) {} }
+  state.pcs.delete(peerId);
+  state.peerNet[peerId] = {};
+  setTileStatus(peerId, 'retrying...', 'warn');
+  if (state.role === 'host') makeOffer(peerId); else viewerOffer(peerId);
 }
 function dropPeer(id) {
   state.peers.delete(id);
@@ -137,29 +188,64 @@ function newPC(peerId) {
   const pc = new RTCPeerConnection({ iceServers: state.iceServers, bundlePolicy: 'max-bundle' });
   state.pcs.set(peerId, pc);
   pc.onicecandidate = (e) => { if (e.candidate) send({ t: 'signal', to: peerId, data: { candidate: e.candidate } }); };
+  pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') updateDiag(peerId, pc); };
   pc.ontrack = (e) => {
-    const v = document.getElementById('video_' + peerId);
-    if (v) { v.srcObject = e.streams[0]; }
-    else { const el = document.createElement('video'); el.id = 'video_' + peerId; el.autoplay = true; el.muted = true; el.playsInline = true; el.srcObject = e.streams[0]; $('grid').appendChild(el); }
-    v && v.play && v.play().catch(() => {});
+    let v = document.getElementById('video_' + peerId);
+    if (!v) {
+      const el = document.createElement('video');
+      el.id = 'video_' + peerId; el.autoplay = true; el.muted = true; el.playsInline = true;
+      $('grid').appendChild(el); v = el;
+    }
+    const stream = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
+    v.srcObject = stream;
+    const p = v.play();
+    if (p && p.catch) p.catch(() => { setBanner('Click anywhere to start video playback (browser autoplay policy).', 'warn'); document.body.addEventListener('click', () => { v.play().catch(() => {}); }, { once: true }); });
+    setTileStatus(peerId, 'media receiving', 'ok');
   };
   pc.onconnectionstatechange = () => {
     const st = pc.connectionState;
     const m = document.getElementById('meta_' + peerId); if (m) m.textContent = st;
-    if (st === 'failed' || st === 'disconnected') { try { pc.restartIce && pc.restartIce(); } catch (e) {} }
+    if (st === 'connected') setTileStatus(peerId, 'connected', 'ok');
+    else if (st === 'connecting' || st === 'new') setTileStatus(peerId, 'connecting...', 'warn');
+    else if (st === 'disconnected') { setTileStatus(peerId, 'disconnected - retrying', 'warn'); try { pc.restartIce && pc.restartIce(); } catch (e) {} }
+    else if (st === 'failed') {
+      setTileStatus(peerId, 'no network route - retry', 'bad');
+      setBanner('Could not establish a media path to ' + peerId + '. This is usually the network (no UDP / symmetric NAT). Retrying...', 'bad');
+      try { pc.restartIce && pc.restartIce(); } catch (e) {}
+    }
   };
+  pc.onicecandidateerror = (e) => { setBanner('ICE error: ' + (e.errorCode || e.errorText || 'unknown'), 'warn'); };
   return pc;
 }
 async function startLocal() {
-  if (state.local) return;
+  if (state.local) return state.local;
+  if (state.camPromise) return state.camPromise;
+  state.camPromise = (async () => {
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: { echoCancellation: true, noiseSuppression: true } });
     state.local = stream;
+    state.camError = null;
+    setBanner('', 'ok');
     const v = document.createElement('video'); v.autoplay = true; v.muted = true; v.playsInline = true; v.srcObject = stream;
     v.id = 'video_local'; v.className = 'peer';
     $('grid').appendChild(v);
     setStatus('live', 'var(--ok)');
-  } catch (e) { log('<b>camera denied</b> - ' + e.message); }
+    return stream;
+  } catch (e) {
+    state.camError = String(e && e.message || e);
+    setBanner('Camera or microphone unavailable: ' + state.camError + '. Viewers will see a blank tile until you allow access.', 'bad');
+    log('<b>camera problem</b> - ' + state.camError);
+    return null;
+  }
+  })();
+  return state.camPromise;
+}
+function setBanner(msg, kind) {
+  const el = document.getElementById('banner');
+  if (!el) return;
+  el.textContent = msg || '';
+  el.style.display = msg ? 'block' : 'none';
+  el.className = 'banner ' + (kind || '');
 }
 async function makeOffer(peerId) {
   await startLocal();

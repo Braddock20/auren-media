@@ -1,17 +1,78 @@
 {
-  "outcome": "closed",
-  "minutes": 0.98,
-  "code": 1006,
+  "outcome": "running",
+  "minutes": 17.01,
   "log": [
     {
       "event": "joined",
-      "at_min": 0
+      "at_min": 0.01
     },
     {
-      "event": "closed",
-      "at_min": 0.98,
-      "code": 1006,
-      "reason": ""
+      "event": "alive",
+      "at_min": 1
+    },
+    {
+      "event": "alive",
+      "at_min": 2
+    },
+    {
+      "event": "alive",
+      "at_min": 3
+    },
+    {
+      "event": "alive",
+      "at_min": 4
+    },
+    {
+      "event": "alive",
+      "at_min": 5
+    },
+    {
+      "event": "alive",
+      "at_min": 6
+    },
+    {
+      "event": "alive",
+      "at_min": 7
+    },
+    {
+      "event": "alive",
+      "at_min": 8
+    },
+    {
+      "event": "alive",
+      "at_min": 9
+    },
+    {
+      "event": "alive",
+      "at_min": 10
+    },
+    {
+      "event": "alive",
+      "at_min": 11
+    },
+    {
+      "event": "alive",
+      "at_min": 12
+    },
+    {
+      "event": "alive",
+      "at_min": 13
+    },
+    {
+      "event": "alive",
+      "at_min": 14
+    },
+    {
+      "event": "alive",
+      "at_min": 15.01
+    },
+    {
+      "event": "alive",
+      "at_min": 16.01
+    },
+    {
+      "event": "alive",
+      "at_min": 17.01
     }
   ]
 }
