@@ -97,3 +97,43 @@ Two different answers for the two layers:
   the Neon 5-minute scale-to-zero are known behaviours, not measured endurance.
 - Sustained runs of 1500+ connections were executed from one sandbox, so the client itself may
   have been a partial constraint on the 3000-client run.
+
+---
+
+# v2 - measured after the free-tier optimisation pass (2026-12-04)
+
+The v2 build adds: windowed keepalive, persisted edge heartbeat, per-viewer bitrate
+negotiation, opt-in uplink admission control, session resume, 60 s empty-room reaping,
+60 s heartbeat (was 25 s), 64 KB WS payload cap, and an instantaneous CPU metric
+(v1 reported a lifetime average, which made cross-run comparison meaningless).
+
+| Test | Result |
+|---|---|
+| Sustained signaling, 3000 clients / 400 rooms, 30 s | **3000/3000 joined, 0 errors, 0 disconnects** |
+| Peak memory at 3000 connections | **119.7 MB** of the 512 MB budget (v1: 121.5 MB) |
+| Peak CPU at 3000 connections | **14.8 % of one core during the connect burst**, settling to **0.1-0.3 % at steady state** |
+| **Media path, 1 host + 5 viewers over the internet** | **5/5 peer connections in state connected** (re-verified after the uplink-admission fix) |
+| Session resume | reconnect with the issued token returns **the same peer id** - identity survives a drop |
+| Cold start after a 15-minute sleep | 0.2 s when warm, 30-75 s when the instance was asleep |
+| Edge keepalive | GitHub Actions job succeeds every 10 min; heartbeat persisted in Neon and visible on the dashboard |
+
+**What changed in the numbers, and why.** Memory barely moved (119.7 vs 121.5 MB) because the
+per-connection cost is dominated by the WebSocket buffers, not by our bookkeeping. The real
+wins are elsewhere:
+
+- **Uptime.** v1 slept 15 minutes after every quiet patch. v2 stays awake 07:00-23:00 MSK
+  (480 h/month of the shared 750 h pool) and wakes on demand outside it.
+- **Bandwidth per viewer.** Each viewer now reports its own downlink; the host clamps *that
+  peer's* bitrate to 70 % of it. A weak viewer no longer forces the host to push 2.5 Mbps.
+- **Admission control (opt-in).** A host that measured 0 Mbps is no longer mistaken for a
+  one-viewer host - that was a v2 regression we caught and fixed during testing. The cap now
+  applies only when the host enables it, and only after a real uplink measurement.
+- **CPU honesty.** The metric is now instantaneous, so the dashboard shows the connect burst
+  (14.8 %) separately from the steady state (0.1-0.3 %).
+
+**Capacity verdict, unchanged and now better founded:**
+
+| Layer | Measured maximum | First bottleneck |
+|---|---|---|
+| Signaling | **3000 concurrent connections** in 400 rooms, sustained, zero disconnects | server memory (~36 KB/connection -> ~11k extrapolated), then the room cap |
+| Media | **5 viewers on one host**, end-to-end, over the public internet | the host's uplink bandwidth - not the server |

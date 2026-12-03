@@ -82,3 +82,41 @@ The app is stateless apart from the in-memory room map. To run several instances
 1. Move the room registry to Neon (or Redis) and use it as the authoritative store.
 2. Replace the in-process broadcast with a pub/sub channel so a signal can cross instances.
 3. Add sticky sessions per room id so all peers of a room land on one instance.
+
+## Uptime: the keepalive (and why it has a window)
+
+Render free instances sleep after 15 idle minutes, and the 750 free instance-hours are
+**shared per workspace** - this workspace runs three free services. Keeping the streaming
+core alive 24/7 would spend 720 of those 750 hours and starve the Instagram and TikTok
+bots, so the keepalive is deliberately windowed:
+
+| Window | Behaviour |
+|---|---|
+| 07:00-23:00 Europe/Moscow | GitHub Actions pings /api/keepalive every 10 minutes -> the instance never sleeps and Neon stays awake (its SELECT 1 keeps the branch hot) |
+| 23:00-07:00 | no pings -> the instance sleeps and uses 0 instance-hours; the next user request wakes it (30-75 s cold start) and the client reconnects automatically |
+
+Changing the window is one edit in .github/workflows/keepalive.yml
+(ALWAYS_ON_UTC_START / ALWAYS_ON_UTC_END / TZ_OFFSET_MIN). Force a ping at any time:
+
+~~~bash
+curl -s -X POST -H "Authorization: Bearer $GITHUB_TOKEN" -H 'Accept: application/vnd.github+json' \
+  https://api.github.com/repos/Braddock20/auren-media/actions/workflows/keepalive.yml/dispatches \
+  -d '{"ref":"main","inputs":{"force":"true"}}'
+~~~
+
+The heartbeat is written to Neon (edge_heartbeat) so it survives a redeploy, and the
+dashboard shows its age. A stale heartbeat means the keepalive itself stopped.
+
+A Cloudflare Worker version of the same logic is in workers/auren-keepalive.js; it could
+not be deployed because the account API token cannot create Workers (error 10405 - it needs
+a token with Workers Scripts: Edit).
+
+## New environment variables (v2)
+
+| Variable | Default | Purpose |
+|---|---|---|
+| ROOM_EMPTY_MS | 60000 | rooms with no peers are ended after this long, freeing the room cap |
+| MAX_UPLOAD_MBPS | 2.2 | per-viewer bitrate assumed when computing a host's viewer capacity |
+| UPLINK_LIMIT_FLOOR | 2 | minimum viewers when uplink admission control is enabled |
+| TURN_URLS | - | comma-separated TURN URLs; advertised to every client in the handshake |
+| TURN_USERNAME / TURN_CREDENTIAL | - | TURN long-term credentials |
