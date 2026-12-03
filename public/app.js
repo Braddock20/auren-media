@@ -403,6 +403,21 @@ async function shareScreen() {
     log('<b>screen sharing</b> started');
   } catch (e) { log('<b>screen share cancelled</b>'); }
 }
+async function testNetwork() {
+  const kinds = [];
+  let pc;
+  try { pc = new RTCPeerConnection({ iceServers: state.iceServers }); } catch (e) { setBanner('WebRTC unavailable in this browser: ' + e.message, 'bad'); return; }
+  try { pc.createDataChannel('probe'); } catch (e) {}
+  const finish = () => {
+    const uniq = [...new Set(kinds)];
+    const ok = uniq.includes('srflx') || uniq.includes('prflx');
+    setBanner('ICE candidates: ' + (uniq.join(', ') || 'none') + ' | ' + (ok ? 'public route OK - media should flow' : 'NO public candidate - this network likely blocks UDP; a relay (TURN) is required'), ok ? 'ok' : 'bad');
+    try { pc.close(); } catch (e) {}
+  };
+  pc.onicecandidate = (e) => { if (e.candidate) kinds.push(e.candidate.type); else finish(); };
+  setTimeout(finish, 6000);
+  try { await pc.setLocalDescription(await pc.createOffer()); } catch (e) { setBanner('Offer failed: ' + e.message, 'bad'); }
+}
 function sendChat() {
   const i = $('chatInput'); const text = i.value.trim(); if (!text) return;
   send({ t: 'chat', text }); i.value = '';
