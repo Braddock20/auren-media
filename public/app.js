@@ -102,7 +102,16 @@ function connect(roomId, token, role) {
     else if (m.t === 'peer-left') { dropPeer(m.peerId); renderPeers(); }
     else if (m.t === 'signal') { onSignal(m.from, m.data); }
     else if (m.t === 'chat') { log('<b>' + m.msg.display_name + ':</b> ' + escapeHtml(m.msg.body)); }
-    else if (m.t === 'host') { log('<b>host announcement:</b> ' + escapeHtml(JSON.stringify(m.data))); }
+    else if (m.t === 'host') {
+      log('<b>host announcement:</b> ' + escapeHtml(JSON.stringify(m.data)));
+      if (m.data && m.data.cam === false) {
+        setBanner('The broadcaster has no camera/microphone yet (' + (m.data.error || 'blocked') + '). Their tile stays blank until they allow access.', 'bad');
+        [...state.peers.keys()].forEach((k) => setTileStatus(k, 'host has no camera', 'bad'));
+      } else if (m.data && m.data.cam === true) {
+        setBanner('', 'ok');
+        [...state.peers.keys()].forEach((k) => setTileStatus(k, 'media receiving', 'ok'));
+      }
+    }
     else if (m.t === 'net') {
       state.peerNet[m.peerId] = m.net || {};
     }
@@ -226,6 +235,8 @@ async function startLocal() {
     state.local = stream;
     state.camError = null;
     setBanner('', 'ok');
+    setStatus('live', 'var(--ok)');
+    send({ t: 'host', data: { cam: true } });
     const v = document.createElement('video'); v.autoplay = true; v.muted = true; v.playsInline = true; v.srcObject = stream;
     v.id = 'video_local'; v.className = 'peer';
     $('grid').appendChild(v);
@@ -233,7 +244,9 @@ async function startLocal() {
     return stream;
   } catch (e) {
     state.camError = String(e && e.message || e);
+    setStatus('no camera', 'var(--bad)');
     setBanner('Camera or microphone unavailable: ' + state.camError + '. Viewers will see a blank tile until you allow access.', 'bad');
+    send({ t: 'host', data: { cam: false, error: state.camError } });
     log('<b>camera problem</b> - ' + state.camError);
     return null;
   }

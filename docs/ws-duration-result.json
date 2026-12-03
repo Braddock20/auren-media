@@ -1,6 +1,7 @@
 {
-  "outcome": "running",
-  "minutes": 17.01,
+  "outcome": "closed",
+  "minutes": 18.49,
+  "code": 1006,
   "log": [
     {
       "event": "joined",
@@ -73,6 +74,16 @@
     {
       "event": "alive",
       "at_min": 17.01
+    },
+    {
+      "event": "alive",
+      "at_min": 18.01
+    },
+    {
+      "event": "closed",
+      "at_min": 18.49,
+      "code": 1006,
+      "reason": ""
     }
   ]
 }
