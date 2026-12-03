@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: auren-media
+    runtime: node
+    plan: free
+    region: oregon
+    buildCommand: npm install --include=dev
+    startCommand: npm start
+    healthCheckPath: /health
+    autoDeployTrigger: commit
+    envVars:
+      - key: DATABASE_URL
+        sync: false          # Neon pooled URI for database "auren"
+      - key: JWT_SECRET
+        generateValue: true
+      - key: B2_KEY_ID
+        sync: false
+      - key: B2_APPLICATION_KEY
+        sync: false
+      - key: B2_BUCKET
+        value: auren-recordings
+      - key: ICE_SERVERS
+        value: '[{"urls":"stun:stun.l.google.com:19302"},{"urls":"stun:stun.cloudflare.com:3478"}]'
+      - key: MAX_ROOMS
+        value: "2000"
+      - key: MAX_VIEWERS_PER_ROOM
+        value: "50"
+      - key: MAX_PEERS_PER_ROOM
+        value: "6"
+      - key: MAX_HOSTS_PER_ROOM
+        value: "3"
+      - key: ROOM_IDLE_MS
+        value: "900000"
