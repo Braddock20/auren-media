@@ -178,11 +178,17 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/api/edge-status' && req.method === 'POST') {
       const body = await readBody(req);
-      edge = { ok: !!body.ok, ts: now(), rooms: +(body.rooms || 0), note: String(body.note || 'cloudflare-worker').slice(0, 60) };
+      edge = { ok: !!body.ok, ts: now(), rooms: +(body.rooms || 0), note: String(body.note || 'edge').slice(0, 60) };
+      await S.recordEdge(edge);
       return json(res, 200, { ok: true, edge });
     }
     if (p === '/api/edge-status') {
-      return json(res, 200, { edge: edge || null, age_s: edge ? Math.round((now() - edge.ts) / 1000) : null });
+      let e = edge;
+      if (!e) {
+        const row = await S.lastEdge();
+        if (row) e = { ok: row.ok, ts: new Date(row.ts).getTime(), rooms: row.rooms, note: row.note, persisted: true };
+      }
+      return json(res, 200, { edge: e || null, age_s: e ? Math.round((now() - e.ts) / 1000) : null });
     }
     if (p === '/metrics') {
       const s = roomStats();

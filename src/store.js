@@ -84,3 +84,12 @@ export async function idleRooms(maxIdleMs) {
   if (r) return r.rows.map((x) => x.id);
   return [];
 }
+
+export async function recordEdge(e) {
+  const r = await q('INSERT INTO edge_heartbeat(ok, rooms, note) VALUES($1,$2,$3)', [!!e.ok, e.rooms || 0, e.note || null]);
+  return !!r;
+}
+export async function lastEdge() {
+  const r = await q('SELECT ts, ok, rooms, note FROM edge_heartbeat ORDER BY ts DESC LIMIT 1', []);
+  return r && r.rows.length ? r.rows[0] : null;
+}
