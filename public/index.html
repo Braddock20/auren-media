@@ -50,6 +50,10 @@
       </div>
       <div class="row"><button class="ghost" onclick="joinById()">Join by id</button>
       <button class="ghost" onclick="leave()">Leave</button></div>
+      <div class="row"><button class="ghost" onclick="toggleTrack('audio')">mic</button>
+      <button class="ghost" onclick="toggleTrack('video')">cam</button>
+      <button class="ghost" onclick="shareScreen()">screen</button>
+      <button class="ghost" onclick="reportNet()">net</button></div>
       <p class="muted">Mesh topology: each host publishes directly to every viewer (up to the room peer cap).
       Simulcast + adaptive bitrate keep the uplink bounded. Drop in a TURN server via ICE_SERVERS to relay.</p>
     </div>

@@ -1,0 +1,34 @@
+name: auren-keepalive
+# Render free instances sleep after 15 idle minutes. This workflow keeps the streaming
+# service awake during business hours and reports the edge status back to the app.
+# The 750 free instance-hours are shared per workspace, so the window is deliberate:
+# 07:00-23:00 Europe/Moscow always-on (480 h/month), the rest of the day the service
+# sleeps and wakes on demand (cold start ~30-60 s) so the other free services keep their hours.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+concurrency:
+  group: auren-keepalive
+  cancel-in-progress: true
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - name: keep the streaming core awake
+        env:
+          TARGET: https://auren-media.onrender.com
+          TZ_OFFSET_MIN: '-180'
+          ALWAYS_ON_UTC_START: '4'
+          ALWAYS_ON_UTC_END: '20'
+        run: |
+          set -euo pipefail
+          LOCAL_HOUR=$(( ( $(date -u +%H) + ${TZ_OFFSET_MIN} / 60 + 24 * 2 ) % 24 ))
+          if [ "$LOCAL_HOUR" -ge "${ALWAYS_ON_UTC_START}" ] && [ "$LOCAL_HOUR" -lt "${ALWAYS_ON_UTC_END}" ]; then
+            curl -s -m 25 -o /dev/null -w "keepalive http=%{http_code} t=%{time_total}s\n" "$TARGET/api/keepalive" || true
+            curl -s -m 15 -X POST -H 'content-type: application/json' \
+              -d '{"ok":true,"note":"github-action"}' "$TARGET/api/edge-status" -o /dev/null || true
+          else
+            echo "outside always-on window (local hour $LOCAL_HOUR) - letting the instance sleep"
+          fi

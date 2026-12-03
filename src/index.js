@@ -18,6 +18,8 @@ const CFG = {
   maxPeersPerRoom: +(process.env.MAX_PEERS_PER_ROOM || 6),
   maxHostsPerRoom: +(process.env.MAX_HOSTS_PER_ROOM || 3),
   roomIdleMs: +(process.env.ROOM_IDLE_MS || 900000),
+  roomEmptyMs: +(process.env.ROOM_EMPTY_MS || 60000),
+  maxUploadMbps: +(process.env.MAX_UPLOAD_MBPS || 2.2),
   maxBodyBytes: +(process.env.MAX_BODY_BYTES || 8000000),
   iceServers: JSON.parse(process.env.ICE_SERVERS || JSON.stringify([
     { urls: 'stun:stun.l.google.com:19302' },
@@ -26,6 +28,8 @@ const CFG = {
 };
 
 const rooms = new Map();
+let edge = null;
+let lastRealActivity = Date.now();
 const started = Date.now();
 let b2Auth = null;
 
@@ -153,6 +157,8 @@ const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
+  const INTERNAL = ['/health', '/metrics', '/api/ping', '/api/keepalive', '/api/edge-status', '/api/status-lite', '/favicon.ico'];
+  if (!INTERNAL.includes(p) && p !== '/ws') lastRealActivity = Date.now();
   try {
     if (req.method === 'OPTIONS') { res.writeHead(204, { 'access-control-allow-origin': '*', 'access-control-allow-methods': '*', 'access-control-allow-headers': '*' }); return res.end(); }
 
@@ -160,14 +166,32 @@ const server = http.createServer(async (req, res) => {
       const db = await q('SELECT 1 AS ok', []);
       return json(res, 200, { ok: true, uptime_s: Math.round((Date.now() - started) / 1000), db: !!db, rooms: rooms.size });
     }
+    if (p === '/api/keepalive') {
+      const touched = await q('SELECT 1 AS ok', []);
+      return json(res, 200, { ok: true, ts: now(), rooms: rooms.size, db: !!touched });
+    }
+    if (p === '/api/status-lite') {
+      return json(res, 200, { last_activity_ts: lastRealActivity, idle_s: Math.round((now() - lastRealActivity) / 1000), rooms: rooms.size, edge: edge || null });
+    }
+    if (p === '/api/ping') {
+      return json(res, 200, { ok: true, ts: now(), rooms: rooms.size });
+    }
+    if (p === '/api/edge-status' && req.method === 'POST') {
+      const body = await readBody(req);
+      edge = { ok: !!body.ok, ts: now(), rooms: +(body.rooms || 0), note: String(body.note || 'cloudflare-worker').slice(0, 60) };
+      return json(res, 200, { ok: true, edge });
+    }
+    if (p === '/api/edge-status') {
+      return json(res, 200, { edge: edge || null, age_s: edge ? Math.round((now() - edge.ts) / 1000) : null });
+    }
     if (p === '/metrics') {
       const s = roomStats();
-      return json(res, 200, { ...s, rss_mb: rssMb(), cpu_pct: cpuPct(), uptime_s: Math.round((Date.now() - started) / 1000), limits: { maxRooms: CFG.maxRooms, maxViewersPerRoom: CFG.maxViewersPerRoom, maxPeersPerRoom: CFG.maxPeersPerRoom, maxHostsPerRoom: CFG.maxHostsPerRoom } });
+      return json(res, 200, { ...s, rss_mb: rssMb(), cpu_pct: cpuPct(), edge_ok: edge ? edge.ok : null, edge_age_s: edge ? Math.round((now() - edge.ts) / 1000) : null, uptime_s: Math.round((Date.now() - started) / 1000), limits: { maxRooms: CFG.maxRooms, maxViewersPerRoom: CFG.maxViewersPerRoom, maxPeersPerRoom: CFG.maxPeersPerRoom, maxHostsPerRoom: CFG.maxHostsPerRoom } });
     }
     if (p === '/api/stats') {
       const s = roomStats();
       const hist = await q('SELECT ts,rooms,hosts,viewers,connections,rss_mb,cpu_pct FROM infra_stats ORDER BY ts DESC LIMIT 60', []);
-      return json(res, 200, { live: s, history: hist ? hist.rows : [], limits: { maxRooms: CFG.maxRooms, maxViewersPerRoom: CFG.maxViewersPerRoom, maxPeersPerRoom: CFG.maxPeersPerRoom } });
+      return json(res, 200, { live: s, history: hist ? hist.rows : [], edge: edge || null, edge_age_s: edge ? Math.round((now() - edge.ts) / 1000) : null, limits: { maxRooms: CFG.maxRooms, maxViewersPerRoom: CFG.maxViewersPerRoom, maxPeersPerRoom: CFG.maxPeersPerRoom } });
     }
 
     if (p.startsWith('/api/auth/')) {
@@ -275,7 +299,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 /* ---------- signaling ---------- */
-const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 1024 * 256 });
+const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 64 * 1024, perMessageDeflate: false });
 
 wss.on('connection', (ws, req) => {
   const url = new URL(req.url, 'http://x');
@@ -283,7 +307,7 @@ wss.on('connection', (ws, req) => {
   const token = url.searchParams.get('token');
   const name = (url.searchParams.get('name') || 'guest').slice(0, 40);
   const role = url.searchParams.get('role') === 'host' ? 'host' : 'viewer';
-  const peerId = rid(8);
+  let peerId = rid(8);
   const room = rooms.get(roomId);
   if (!room || room.status !== 'live') { ws.send(JSON.stringify({ t: 'error', error: 'room_not_found' })); return ws.close(); }
   if (role === 'host') {
@@ -297,8 +321,25 @@ wss.on('connection', (ws, req) => {
   }
   if (room.peers.size >= room.maxPeers + CFG.maxHostsPerRoom) { ws.send(JSON.stringify({ t: 'error', error: 'peer_limit' })); return ws.close(); }
 
-  const sessionToken = rid(16);
-  const peer = { peerId, ws, name, role, sessionToken, joinedAt: now(), lastSeen: now() };
+  const resumePeer = url.searchParams.get('peer');
+  const resumeSession = url.searchParams.get('session');
+  let sessionToken = rid(16);
+  if (resumePeer && resumeSession && room.peers.has(resumePeer)) {
+    const old = room.peers.get(resumePeer);
+    if (old.sessionToken === resumeSession) {
+      peerId = resumePeer; sessionToken = resumeSession;
+      try { old.ws.close(); } catch (e) {}
+      console.log('[ws] resumed peer', peerId, 'in room', roomId);
+    }
+  }
+  const peer = { peerId, ws, name, role, sessionToken, joinedAt: now(), lastSeen: now(), net: null };
+  if (room.hostCapacity && role === 'viewer') {
+    const viewers = [...room.peers.values()].filter((x) => x.role === 'viewer').length;
+    if (viewers >= room.hostCapacity) {
+      ws.send(JSON.stringify({ t: 'error', error: 'uplimit', capacity: room.hostCapacity }));
+      return ws.close();
+    }
+  }
   room.peers.set(peerId, peer);
   S.upsertParticipant({ room_id: roomId, user_id: null, peer_id: peerId, role, display_name: name, session_token: sessionToken });
 
@@ -318,6 +359,17 @@ wss.on('connection', (ws, req) => {
       broadcast(room, { t: 'chat', msg });
     } else if (m.t === 'host' && role === 'host') {
       broadcast(room, { t: 'host', data: m.data });
+    } else if (m.t === 'net') {
+      peer.net = { up: +(m.up || 0), down: +(m.down || 0), rtt: +(m.rtt || 0) };
+      if (peer.role === 'host') {
+        const cap = Math.max(1, Math.min(CFG.maxPeersPerRoom, Math.floor((peer.net.up || 0) / CFG.maxUploadMbps)));
+        room.hostCapacity = Math.max(room.hostCapacity || 0, cap);
+      }
+      for (const hp of room.peers.values()) {
+        if (hp.role === 'host' && hp.ws.readyState === 1) {
+          try { hp.ws.send(JSON.stringify({ t: 'net', peerId, net: peer.net })); } catch (e) {}
+        }
+      }
     } else if (m.t === 'ping') {
       ws.send(JSON.stringify({ t: 'pong', ts: now() }));
     } else if (m.t === 'bye') {
@@ -325,9 +377,12 @@ wss.on('connection', (ws, req) => {
     }
   });
   ws.on('close', async () => {
-    room.peers.delete(peerId);
-    await S.removeParticipant(roomId, peerId);
-    broadcast(room, { t: 'peer-left', peerId });
+    const cur = room.peers.get(peerId);
+    if (!cur || cur.ws === ws) {
+      room.peers.delete(peerId);
+      await S.removeParticipant(roomId, peerId);
+      broadcast(room, { t: 'peer-left', peerId });
+    }
   });
   ws.on('error', () => {});
 });
@@ -350,9 +405,9 @@ setInterval(async () => {
   for (const r of liveRooms()) {
     const nowMs = now();
     for (const p of r.peers.values()) {
-      if (nowMs - p.lastSeen > 90000) { try { p.ws.close(); } catch {} r.peers.delete(p.peerId); }
+      if (nowMs - p.lastSeen > 150000) { try { p.ws.close(); } catch {} r.peers.delete(p.peerId); }
     }
-    if (r.peers.size === 0 && nowMs - r.createdAt > CFG.roomIdleMs) {
+    if (r.peers.size === 0 && nowMs - r.createdAt > CFG.roomEmptyMs) {
       rooms.delete(r.id);
       await S.endRoom(r.id);
       await S.logModeration({ room_id: r.id, action: 'auto_cleanup' });
@@ -364,7 +419,7 @@ const heartbeat = setInterval(() => {
   for (const r of rooms.values()) for (const p of r.peers.values()) {
     if (p.ws.readyState === 1) { try { p.ws.send(JSON.stringify({ t: 'ping', ts: now() })); } catch {} }
   }
-}, 25000);
+}, 60000);
 
 initDb(CFG.db);
 migrate().catch((e) => console.error('[migrate]', e.message));

@@ -4,7 +4,8 @@ const state = {
   ws: null, room: null, role: qs.get('role') || 'viewer', name: qs.get('name') || 'guest',
   token: qs.get('token') || '', self: null, peers: new Map(), pcs: new Map(),
   local: null, iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }],
-  stats: { rtt: 0, kbps: 0, loss: 0 }, reconnect: 0, closed: false
+  stats: { rtt: 0, kbps: 0, loss: 0 }, reconnect: 0, closed: false,
+  peerNet: {}, sentBytes: 0, lastSent: 0, upMbps: 0, screenTrack: null
 };
 const $ = (id) => document.getElementById(id);
 
@@ -58,9 +59,16 @@ function connect(roomId, token, role) {
   state.room = roomId; state.role = role; state.token = token; state.name = qs.get('name') || $('name').value || 'guest'; $('name').value = state.name;
   state.closed = false;
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = new WebSocket(proto + '://' + location.host + '/ws?room=' + encodeURIComponent(roomId) + '&token=' + encodeURIComponent(token) + '&name=' + encodeURIComponent(state.name) + '&role=' + role);
+  let q = '/ws?room=' + encodeURIComponent(roomId) + '&token=' + encodeURIComponent(token) + '&name=' + encodeURIComponent(state.name) + '&role=' + role;
+  try {
+    const rs = JSON.parse(sessionStorage.getItem('auren_resume') || 'null');
+    if (rs && rs.room === roomId && rs.peerId && rs.sessionToken) {
+      q += '&peer=' + encodeURIComponent(rs.peerId) + '&session=' + encodeURIComponent(rs.sessionToken);
+    }
+  } catch (e) {}
+  const ws = new WebSocket(proto + '://' + location.host + q);
   state.ws = ws;
-  ws.onopen = () => { setStatus('connected', 'var(--ok)'); state.reconnect = 0; };
+  ws.onopen = () => { setStatus('connected', 'var(--ok)'); state.reconnect = 0; reportNet(); };
   ws.onclose = () => {
     if (state.closed) return;
     setStatus('reconnecting', 'var(--warn)');
@@ -75,6 +83,7 @@ function connect(roomId, token, role) {
       state.self = m.self; state.iceServers = m.iceServers || state.iceServers;
       $('roomTag').textContent = 'room ' + roomId;
       $('sRoom').textContent = roomId; $('sPeer').textContent = m.self.peerId; $('sRole').textContent = m.self.role;
+      try { sessionStorage.setItem('auren_resume', JSON.stringify({ room: roomId, peerId: m.self.peerId, sessionToken: m.self.sessionToken })); } catch (e) {}
       log('<b>joined</b> as ' + m.self.role + ' peer ' + m.self.peerId);
       m.peers.forEach((p) => addPeer(p));
       if (state.role === 'host') startLocal();
@@ -84,6 +93,9 @@ function connect(roomId, token, role) {
     else if (m.t === 'signal') { onSignal(m.from, m.data); }
     else if (m.t === 'chat') { log('<b>' + m.msg.display_name + ':</b> ' + escapeHtml(m.msg.body)); }
     else if (m.t === 'host') { log('<b>host announcement:</b> ' + escapeHtml(JSON.stringify(m.data))); }
+    else if (m.t === 'net') {
+      state.peerNet[m.peerId] = m.net || {};
+    }
     else if (m.t === 'ping') { try { state.ws.send(JSON.stringify({ t: 'pong' })); } catch (e) {} }
     else if (m.t === 'pong') { }
     else if (m.t === 'error') { setStatus('error: ' + m.error, 'var(--bad)'); log('<b>error:</b> ' + m.error); }
@@ -194,6 +206,14 @@ setInterval(async () => {
       if (r.type === 'remote-inbound-rtp' && r.roundTripTime != null) rtt = r.roundTripTime * 1000;
     });
   }
+  let sent = 0;
+  for (const pc of state.pcs.values()) {
+    const st2 = await pc.getStats();
+    st2.forEach((r) => { if (r.type === 'outbound-rtp' && r.kind === 'video') sent += r.bytesSent || 0; });
+  }
+  const nowMs = Date.now();
+  if (state.lastSent) { const dt = (nowMs - state.lastSent) / 1000; if (dt > 0) state.upMbps = +(Math.max(0, (sent - state.sentBytes) * 8 / 1e6 / dt).toFixed(2)); }
+  state.sentBytes = sent; state.lastSent = nowMs;
   state.stats = { kbps: Math.round(bytes * 8 / 1000 / 5), rtt: Math.round(rtt), loss: total ? +(100 * lost / (lost + total)).toFixed(1) : 0 };
   $('bitTag').textContent = 'kbps: ' + state.stats.kbps;
   $('netTag').textContent = 'rtt: ' + state.stats.rtt + 'ms loss: ' + state.stats.loss + '%';
@@ -205,20 +225,61 @@ setInterval(async () => {
 async function adaptBitrate() {
   if (state.role !== 'host') return;
   const bad = state.stats.loss > 3 || state.stats.rtt > 400;
-  for (const pc of state.pcs.values()) {
+  for (const [pid, pc] of state.pcs) {
+    const viewer = state.peerNet[pid] || {};
+    const downKbps = Math.round((viewer.down || 0) * 1000 * 0.7);
+    const viewerCap = downKbps > 0 ? Math.max(200, Math.min(2500, downKbps)) : 0;
     const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
     if (!sender) continue;
     try {
       const params = sender.getParameters();
       if (!params.encodings || !params.encodings.length) continue;
+      const layers = [300000, 1500000, 2500000];
       if (bad) {
-        params.encodings.forEach((e) => { e.maxBitrate = Math.min(e.maxBitrate || 300000, 300000); e.scaleResolutionDownBy = Math.max(e.scaleResolutionDownBy || 1, 2); });
+        params.encodings.forEach((e) => { e.maxBitrate = 300000; e.scaleResolutionDownBy = 4; });
+      } else if (viewerCap) {
+        const total = Math.min(viewerCap, 2500000);
+        params.encodings.forEach((e, i) => {
+          const w = [0.12, 0.38, 0.5][i] || 0.5;
+          e.maxBitrate = Math.max(150000, Math.round(total * w));
+          e.scaleResolutionDownBy = i === 0 ? 4 : 1;
+        });
       } else {
-        params.encodings.forEach((e, i) => { e.maxBitrate = [300000, 1500000, 2500000][i] || 1500000; e.scaleResolutionDownBy = i === 0 ? 4 : 1; });
+        params.encodings.forEach((e, i) => { e.maxBitrate = layers[i] || 1500000; e.scaleResolutionDownBy = i === 0 ? 4 : 1; });
       }
       await sender.setParameters(params);
     } catch (e) {}
   }
+}
+function reportNet() {
+  const conn = navigator.connection || {};
+  send({ t: 'net', up: state.upMbps || 0, down: conn.downlink || 0, rtt: state.stats.rtt || 0 });
+}
+setInterval(reportNet, 5000);
+
+function toggleTrack(kind) {
+  if (!state.local) return;
+  state.local.getTracks().filter((t) => t.kind === kind).forEach((t) => { t.enabled = !t.enabled; });
+}
+async function shareScreen() {
+  if (!state.local) { log('<b>start the broadcast first</b>'); return; }
+  try {
+    const disp = await navigator.mediaDevices.getDisplayMedia({ video: true });
+    const track = disp.getVideoTracks()[0];
+    state.screenTrack = track;
+    for (const pc of state.pcs.values()) {
+      const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+      if (sender) await sender.replaceTrack(track);
+    }
+    track.onended = async () => {
+      const cam = state.local.getVideoTracks()[0];
+      for (const pc of state.pcs.values()) {
+        const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
+        if (sender && cam) await sender.replaceTrack(cam);
+      }
+    };
+    log('<b>screen sharing</b> started');
+  } catch (e) { log('<b>screen share cancelled</b>'); }
 }
 function sendChat() {
   const i = $('chatInput'); const text = i.value.trim(); if (!text) return;
