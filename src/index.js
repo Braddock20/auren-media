@@ -199,10 +199,12 @@ const server = http.createServer(async (req, res) => {
     }
     if (p === '/metrics') {
       const s = roomStats();
+      if (!edge) { const row = await S.lastEdge(); if (row) edge = { ok: row.ok, ts: new Date(row.ts).getTime(), rooms: row.rooms, note: row.note, persisted: true }; }
       return json(res, 200, { ...s, rss_mb: rssMb(), cpu_pct: cpuPct(), edge_ok: edge ? edge.ok : null, edge_age_s: edge ? Math.round((now() - edge.ts) / 1000) : null, uptime_s: Math.round((Date.now() - started) / 1000), limits: { maxRooms: CFG.maxRooms, maxViewersPerRoom: CFG.maxViewersPerRoom, maxPeersPerRoom: CFG.maxPeersPerRoom, maxHostsPerRoom: CFG.maxHostsPerRoom } });
     }
     if (p === '/api/stats') {
       const s = roomStats();
+      if (!edge) { const row = await S.lastEdge(); if (row) edge = { ok: row.ok, ts: new Date(row.ts).getTime(), rooms: row.rooms, note: row.note, persisted: true }; }
       const hist = await q('SELECT ts,rooms,hosts,viewers,connections,rss_mb,cpu_pct FROM infra_stats ORDER BY ts DESC LIMIT 60', []);
       return json(res, 200, { live: s, history: hist ? hist.rows : [], edge: edge || null, edge_age_s: edge ? Math.round((now() - edge.ts) / 1000) : null, limits: { maxRooms: CFG.maxRooms, maxViewersPerRoom: CFG.maxViewersPerRoom, maxPeersPerRoom: CFG.maxPeersPerRoom } });
     }
