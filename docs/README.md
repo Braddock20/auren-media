@@ -1,53 +1,64 @@
 # Auren Media - Streaming Core
 
-Production backend for Auren Media: room management, WebSocket signaling, live chat,
-auth, moderation, capacity metering and a monitoring dashboard. Deployed and running.
+Production backend for Auren Media: room management, WebSocket signaling, live
+chat, auth, moderation, capacity metering, a **transport abstraction** with
+automatic distribution selection, and a monitoring dashboard. Deployed and
+running.
 
 | | |
 |---|---|
-| Service | `srv-dc8t4nu1egvs73a3pt40` (Render free, oregon, node 22) |
+| Service | §srv-dc8t4nu1egvs73a3pt40§ (Render free, oregon, node 22) |
 | URLs | https://auren-media.onrender.com  ·  https://stream.gemi.name.ng |
 | API | https://auren-media.onrender.com/api/rooms |
 | Dashboard | https://auren-media.onrender.com/dashboard.html |
-| Repo | https://github.com/Braddock20/auren-media (branch `main`) |
-| Database | Neon project `aged-glade-65111600`, database `auren`, branch `production` |
-| Storage | Backblaze B2 account `39d485159360`, bucket `auren-recordings` (created on first upload) |
+| Benchmarks | https://braddock20.github.io/auren-media/ |
+| Repo | https://github.com/Braddock20/auren-media (branch §main§) |
+| Database | Neon project §aged-glade-65111600§, database §auren§, branch §production§ |
+| Storage | Backblaze B2 account §39d485159360§, bucket §auren-recordings§ |
 | Cost | **$0** - free tiers only |
 
-## Deliverable map
+## Read this first
 
-| # | Deliverable | Where |
-|---|---|---|
-| 1 | Infrastructure audit | [INFRASTRUCTURE-AUDIT.md](INFRASTRUCTURE-AUDIT.md) |
-| 2 | Architecture diagram | [ARCHITECTURE.md](ARCHITECTURE.md) |
-| 3 | Provider comparison | [INFRASTRUCTURE-AUDIT.md](INFRASTRUCTURE-AUDIT.md) (table) + [ARCHITECTURE.md](ARCHITECTURE.md) (media path) |
-| 4 | Backend source | `src/` (index.js, store.js, db.js), `public/` (client + dashboard) |
-| 5 | Schema + migrations | `migrations/001_init.sql` (7 tables, indexed) |
-| 6 | Deployment config | Render service definition + `render.yaml`, GitHub repo |
-| 7 | Env var documentation | [OPERATIONS.md](OPERATIONS.md) |
-| 8 | API documentation | [API.md](API.md) |
-| 9 | Streaming connection docs | [API.md](API.md) (WebSocket protocol) |
-| 10 | Automated test scripts | `test/smoke.js` (21 functional checks), `test/load.js` (signaling + WebRTC), `test/sustain.js` (sustained) |
-| 11 | Load-testing reports | [CAPACITY-REPORT.md](CAPACITY-REPORT.md) + `docs/*-report.json` |
-| 12 | Monitoring dashboard | `/dashboard.html` (live) + `/metrics`, `/api/stats` |
-| 13 | Recovery procedures | [OPERATIONS.md](OPERATIONS.md) |
-| 14 | Deployment instructions | [OPERATIONS.md](OPERATIONS.md) |
-| 15 | Final capacity report | [CAPACITY-REPORT.md](CAPACITY-REPORT.md) |
+| Document | What it answers |
+|---|---|
+| [DELIVERABLES.md](DELIVERABLES.md) | where every deliverable lives and how to verify it |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | how the system is put together |
+| [TRANSPORT-INTERFACE.md](TRANSPORT-INTERFACE.md) | how the media transport is chosen and executed |
+| [CAPACITY-REPORT.md](CAPACITY-REPORT.md) | what it actually does under load, measured |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | how to deploy it from zero |
+| [MIGRATION-ROLLBACK.md](MIGRATION-ROLLBACK.md) | how to change or undo anything |
+| [FAILURE-ANALYSIS.md](FAILURE-ANALYSIS.md) | the 27 failures that actually happened |
+| [UDP-OPTIONS.md](UDP-OPTIONS.md) | why there is no UDP here and what to do about it |
+| [STRATEGY.md](STRATEGY.md) | the zero cost arithmetic |
+| [OPERATIONS.md](OPERATIONS.md) | keepalive, env vars, recovery |
+| [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | blank tile playbook |
+| [API.md](API.md) | HTTP and WebSocket reference |
 
-## Component layout
+## What the system does
 
-```
-browser (public/index.html + app.js)          dashboard (public/dashboard.html)
-   |  WSS /ws  (signal, chat, presence)            |  GET /metrics, /api/stats
-   v                                               v
-+----------------------------------------------------------+
-| Render free web service  (node 22, 1 vCPU, 512 MB)     |
-|  src/index.js : HTTP API + WS signaling + chat + auth  |
-|  src/store.js  : Neon-backed state, memory fallback    |
-|  src/db.js     : pg pool (5 conns) + migration runner  |
-|  workers       : stats sampler (30s), room reaper (30s)|
-+---------------------------+---------------------------+
-   | pg (pooled)             | B2 native API (recordings)
-   v                         v
-Neon Postgres "auren"      Backblaze B2 "auren-recordings"
-                            (media never traverses storage)
+- **Rooms** with a host token, optional password, viewer and peer caps.
+- **Signaling** over one WebSocket per peer: SDP and ICE relayed verbatim,
+  presence, session resume, 60 s heartbeat, 64 KB payload cap.
+- **Media** over WebRTC, peer to peer. The server never carries media.
+- **Transport selection**: mesh for small rooms, **peer-assisted distribution**
+  for larger rooms (relay peers re-publish the stream), SFU when one is
+  configured. The server decides, the clients follow.
+- **Adaptive bitrate** per viewer: the host clamps each peer's bitrate to
+  70 % of that viewer's measured downlink.
+- **Persistence** in Neon (7 product tables + transport audit trail +
+  benchmark history), with an in-memory fallback.
+- **Observability**: §/metrics§, §/api/stats§, a dashboard, a UDP capability
+  probe, GitHub Actions monitoring and benchmarking, and a published results
+  dashboard.
+
+## Tests and benchmarks
+
+§§§bash
+node test/smoke.js                     # 21 functional checks against a running instance
+node test/transport_test.js            # 20 policy and topology checks, no network
+node test/media_verify.js              # proves that frames really arrive
+node bench/bench.js --url https://auren-media.onrender.com --ladder 5,10,25,50,100
+§§§
+
+The benchmark uses **one real browser peer per viewer** over the real network.
+Simulated connection counts are not accepted as evidence.

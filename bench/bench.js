@@ -35,6 +35,11 @@ const OUT = arg('out', 'bench/results');
 
 const api = async (base, p, m, b, t) => (await fetch(base + p, { method: m, headers: { 'content-type': 'application/json', ...(t ? { authorization: 'Bearer ' + t } : {}) }, body: b ? JSON.stringify(b) : undefined })).json();
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const pct = (arr, p) => {
+  if (!arr || !arr.length) return null;
+  const s = [...arr].sort((a, b) => a - b);
+  return Math.round(s[Math.min(s.length - 1, Math.floor((p / 100) * s.length))]);
+};
 
 async function viewerStats(page) {
   return page.evaluate(async () => {
@@ -42,6 +47,7 @@ async function viewerStats(page) {
     if (typeof state === 'undefined') return out;
     out.mode = (typeof Transport !== 'undefined' && Transport.plan && Transport.plan.mode) || '';
     out.error = state.lastError || '';
+    out.firstFrameMs = window.__firstFrame != null ? window.__firstFrame : null;
     out.peers = state.peers.size;
     for (const pc of state.pcs.values()) {
       if (pc.connectionState === 'connected') out.connected++;
@@ -55,7 +61,7 @@ async function viewerStats(page) {
           out.packetsRecv += r.packetsReceived || 0;
           out.jitter = Math.max(out.jitter, (r.jitter || 0) * 1000);
           out.kind = r.kind || out.kind;
-          if (out.firstFrameMs === null && (r.framesDecoded || 0) > 0) out.firstFrameMs = Date.now() - (window.__benchJoin || Date.now());
+          if (out.firstFrameMs === null && (r.framesDecoded || 0) > 0) out.firstFrameMs = window.__firstFrame != null ? window.__firstFrame : null;
         }
         if ((r.type === 'remote-inbound-rtp' || r.type === 'candidate-pair') && r.roundTripTime != null) out.rtt = Math.max(out.rtt, r.roundTripTime * 1000);
       });
@@ -109,7 +115,26 @@ async function rung(browser, n) {
   for (let i = 0; i < n; i++) {
     const ctx = await browser.newContext({ permissions: ['camera', 'microphone'] });
     const pg = await ctx.newPage();
-    await pg.addInitScript(() => { window.__benchJoin = Date.now(); });
+    // The first frame timestamp is recorded in the page, when the frame arrives.
+    // Reading it later would measure the measurement, not the latency.
+    await pg.addInitScript(() => {
+      window.__benchJoin = Date.now();
+      window.__firstFrame = null;
+      const Orig = window.RTCPeerConnection;
+      window.RTCPeerConnection = function (cfg) {
+        const pc = new Orig(cfg);
+        const timer = setInterval(async () => {
+          if (window.__firstFrame !== null) return;
+          try {
+            const st = await pc.getStats();
+            let got = false;
+            st.forEach((r) => { if (r.type === 'inbound-rtp' && (r.framesDecoded || 0) > 0) got = true; });
+            if (got) { window.__firstFrame = Date.now() - window.__benchJoin; clearInterval(timer); }
+          } catch (e) {}
+        }, 150);
+        return pc;
+      };
+    });
     await pg.goto(VIEWER_URL + '/?room=' + rid + '&token=guest&role=viewer&name=v' + i);
     viewers.push(pg);
   }
@@ -123,13 +148,13 @@ async function rung(browser, n) {
     let n2 = 0;
     for (const pg of viewers) {
       try {
-        const c = await pg.evaluate(() => { if (typeof state === 'undefined') return 0; let c = 0; for (const pc of state.pcs.values()) if (pc.connectionState === 'connected') c++; return c; });
+        const c = await pg.evaluate(() => { if (typeof state === 'undefined') return 0; const v = document.querySelector('video[id^="video_"]'); return (v && v.videoWidth > 0) ? 1 : 0; });
         if (c > 0) n2++;
       } catch (e) {}
     }
     connectedCount = n2;
     if (n2 !== lastCount) { lastCount = n2; stableSince = Date.now(); }
-    else if (Date.now() - stableSince >= 6000) break;
+    else if (Date.now() - stableSince >= 12000) break;
   }
   const settleMs = Date.now() - t0;
 
@@ -182,6 +207,10 @@ async function rung(browser, n) {
     rtt_ms_avg: avg(ok, 'rtt'),
     first_frame_ms_avg: avg(ok, 'firstFrameMs'),
     host_bytes_sent: hs.bytes || 0,
+    first_frame_ms_p50: pct(ok.map((v) => v.firstFrameMs).filter((x) => x != null), 50),
+    first_frame_ms_p90: pct(ok.map((v) => v.firstFrameMs).filter((x) => x != null), 90),
+    first_frame_ms_max: Math.max(0, ...ok.map((v) => v.firstFrameMs || 0)),
+    per_viewer: ok.map((v) => ({ ff: v.firstFrameMs, w: v.videoWidth, frames: v.framesDecoded, lost: v.packetsLost, recv: v.packetsRecv, jit: v.jitter, rtt: v.rtt })),
     host_quality_limit: hs.limitReason || 'none',
     server_before: before ? { rss_mb: before.rss_mb, cpu_pct: before.cpu_pct, ws_bytes_in: before.ws_bytes_in, ws_bytes_out: before.ws_bytes_out } : null,
     server_during: during ? { rss_mb: during.rss_mb, cpu_pct: during.cpu_pct, connections: during.connections, ws_bytes_in: during.ws_bytes_in, ws_bytes_out: during.ws_bytes_out } : null,
