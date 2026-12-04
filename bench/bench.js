@@ -32,6 +32,9 @@ const VIEWER_URL = arg('viewer-url', BASE);
 const LADDER = String(arg('ladder', '5,10,25,50,100')).split(',').map((x) => +x.trim()).filter(Boolean);
 const SETTLE = +(arg('settle', 9000));
 const OUT = arg('out', 'bench/results');
+// Capture profile for the benchmark. Light by default: every viewer runs on the
+// same machine, so a heavy 720p30 profile measures the harness, not the system.
+const CAP = arg('cap', '640x360@15');
 
 const api = async (base, p, m, b, t) => (await fetch(base + p, { method: m, headers: { 'content-type': 'application/json', ...(t ? { authorization: 'Bearer ' + t } : {}) }, body: b ? JSON.stringify(b) : undefined })).json();
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -108,7 +111,7 @@ async function rung(browser, n) {
   const before = await api(BASE, '/metrics').catch(() => null);
   const hostCtx = await browser.newContext({ permissions: ['camera', 'microphone'] });
   const host = await hostCtx.newPage();
-  await host.goto(HOST_URL + '/?room=' + rid + '&token=' + ht + '&role=host&name=host');
+  await host.goto(HOST_URL + '/?room=' + rid + '&token=' + ht + '&role=host&name=host&cap=' + encodeURIComponent(CAP));
   await wait(4000);
 
   const viewers = [];
@@ -135,7 +138,7 @@ async function rung(browser, n) {
         return pc;
       };
     });
-    await pg.goto(VIEWER_URL + '/?room=' + rid + '&token=guest&role=viewer&name=v' + i);
+    await pg.goto(VIEWER_URL + '/?room=' + rid + '&token=guest&role=viewer&name=v' + i + '&cap=' + encodeURIComponent(CAP));
     viewers.push(pg);
   }
   // Convergence, not a fixed sleep: the ladder measures how long the distribution
@@ -234,7 +237,7 @@ async function rung(browser, n) {
     }
   }
   await browser.close();
-  const report = { ts: new Date().toISOString(), target: BASE, host_url: HOST_URL, viewer_url: VIEWER_URL, settle_s: SETTLE, rungs: results };
+  const report = { ts: new Date().toISOString(), target: BASE, host_url: HOST_URL, viewer_url: VIEWER_URL, settle_s: SETTLE, capture_profile: CAP, rungs: results };
   fs.writeFileSync(path.join(OUT, 'latest.json'), JSON.stringify(report, null, 2));
   fs.writeFileSync(path.join(OUT, new Date().toISOString().replace(/[:.]/g, '-') + '.json'), JSON.stringify(report, null, 2));
 

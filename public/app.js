@@ -10,6 +10,15 @@ const state = {
   remoteTracks: {}, lastError: null
 };
 const $ = (id) => document.getElementById(id);
+// Capture profile. The default is 720p30. A profile can be requested with
+// ?cap=640x360@15 - the benchmark uses a lighter profile so that the measurement
+// reflects the streaming system and not the decoding power of the machine that
+// happens to run all the viewers.
+const CAP = (function () {
+  const m = /^(\d+)x(\d+)(?:@(\d+))?$/.exec(qs.get('cap') || '');
+  if (!m) return { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } };
+  return { width: { ideal: +m[1] }, height: { ideal: +m[2] }, frameRate: { ideal: m[3] ? +m[3] : 30 } };
+})();
 
 function log(t) { const c = $('chat'); c.insertAdjacentHTML('beforeend', '<div>' + t + '</div>'); c.scrollTop = c.scrollHeight; }
 function setStatus(s, color) { const e = $('status'); e.textContent = s; e.style.color = color || 'var(--dim)'; }
@@ -261,7 +270,7 @@ async function startLocal() {
   if (state.camPromise) return state.camPromise;
   state.camPromise = (async () => {
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }, audio: { echoCancellation: true, noiseSuppression: true } });
+    const stream = await navigator.mediaDevices.getUserMedia({ video: CAP, audio: { echoCancellation: true, noiseSuppression: true } });
     state.local = stream;
     state.camError = null;
     setBanner('', 'ok');
