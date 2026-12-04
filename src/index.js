@@ -180,6 +180,9 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/status-lite') {
       return json(res, 200, { last_activity_ts: lastRealActivity, idle_s: Math.round((now() - lastRealActivity) / 1000), rooms: rooms.size, edge: edge || null });
     }
+    if (p === '/api/udp-probe') {
+      return json(res, 200, { udp: udpProbe, note: 'a datagram must be sent to this service to prove UDP forwarding' });
+    }
     if (p === '/api/ping') {
       return json(res, 200, { ok: true, ts: now(), rooms: rooms.size });
     }
@@ -455,6 +458,25 @@ const heartbeat = setInterval(() => {
 
 initDb(CFG.db);
 migrate().catch((e) => console.error('[migrate]', e.message));
+
+// UDP capability probe: bind a real UDP socket on the service port and echo whatever
+// arrives. If Render does not forward UDP, nothing will ever answer this socket.
+// The result is exposed on /api/udp-probe so the answer can be read from outside.
+let udpProbe = null;
+try {
+  const dgram = await import('node:dgram');
+  const sock = dgram.createSocket('udp4');
+  sock.on('message', (msg, rinfo) => {
+    udpProbe.last = { ts: Date.now(), from: rinfo.address + ':' + rinfo.port, bytes: msg.length };
+    try { sock.send(Buffer.from('auren-udp-ok'), rinfo.port, rinfo.address); } catch (e) {}
+  });
+  sock.on('error', (e) => { udpProbe = { bound: false, error: String(e.message).slice(0, 80) }; });
+  sock.bind(CFG.port, '0.0.0.0', () => {
+    udpProbe = udpProbe || {};
+    udpProbe.bound = true; udpProbe.port = CFG.port; udpProbe.last = null;
+    console.log('[udp] probe socket bound on', CFG.port);
+  });
+} catch (e) { udpProbe = { bound: false, error: String(e.message).slice(0, 80) }; }
 
 server.listen(CFG.port, '0.0.0.0', () => {
   console.log('[auren] listening on', CFG.port, '| db:', CFG.db ? 'configured' : 'memory mode', '| rooms:', rooms.size);
