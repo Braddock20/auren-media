@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
 import { initDb, migrate, q } from './db.js';
+import { selectPlan, buildTopology } from './transport.js';
 import * as S from './store.js';
 
 const CFG = {
@@ -21,6 +22,10 @@ const CFG = {
   roomEmptyMs: +(process.env.ROOM_EMPTY_MS || 60000),
   maxUploadMbps: +(process.env.MAX_UPLOAD_MBPS || 2.2),
   uplinkFloor: +(process.env.UPLINK_LIMIT_FLOOR || 2),
+  meshMaxPeers: +(process.env.MESH_MAX_PEERS || 6),
+  relayMinUplinkMbps: +(process.env.RELAY_MIN_UPLINK_MBPS || 8),
+  relayMaxViewers: +(process.env.RELAY_MAX_VIEWERS || 12),
+  relayMaxCount: +(process.env.RELAY_MAX_COUNT || 3),
   maxBodyBytes: +(process.env.MAX_BODY_BYTES || 8000000),
   iceServers: JSON.parse(process.env.ICE_SERVERS || JSON.stringify([
     { urls: 'stun:stun.l.google.com:19302' },
@@ -31,6 +36,7 @@ const CFG = {
 const rooms = new Map();
 let edge = null;
 let lastRealActivity = Date.now();
+let wsBytesIn = 0, wsBytesOut = 0, wsMsgsIn = 0, wsMsgsOut = 0;
 const started = Date.now();
 let b2Auth = null;
 
@@ -137,6 +143,37 @@ function roomStats() {
   }
   return { rooms: rooms.size, hosts, viewers, peers, connections: peers };
 }
+// Recompute the transport plan for a room and tell everyone.
+// The plan is authoritative: the application layer never picks a transport itself.
+function refreshRoom(room) {
+  const candidates = [...room.peers.values()]
+    .filter((p) => p.role === 'viewer')
+    .map((p) => ({ peerId: p.peerId, upMbps: (p.net && p.net.up) || 0 }));
+  const plan = selectPlan({
+    roomSize: room.peers.size,
+    sfuAvailable: !!LK_URL,
+    relayCandidates: candidates,
+    policy: {
+      meshMaxPeers: CFG.meshMaxPeers,
+      relayMinUplinkMbps: CFG.relayMinUplinkMbps,
+      relayMaxViewers: CFG.relayMaxViewers,
+      relayMaxCount: CFG.relayMaxCount
+    }
+  });
+  const topology = buildTopology(room, plan);
+  room.plan = plan;
+  room.topo = topology;
+  const msg = {
+    t: 'topology',
+    topology,
+    plan: { mode: plan.mode, reason: plan.reason, maxViewers: plan.maxViewers }
+  };
+  for (const p of room.peers.values()) {
+    if (p.ws.readyState === 1) { try { p.ws.send(JSON.stringify(msg)); } catch (e) {} }
+  }
+  return plan;
+}
+
 function liveRooms() {
   return [...rooms.values()].filter((r) => r.status === 'live');
 }
@@ -226,7 +263,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/metrics') {
       const s = roomStats();
       if (!edge) { const row = await S.lastEdge(); if (row) edge = { ok: row.ok, ts: new Date(row.ts).getTime(), rooms: row.rooms, note: row.note, persisted: true }; }
-      return json(res, 200, { ...s, rss_mb: rssMb(), cpu_pct: cpuPct(), edge_ok: edge ? edge.ok : null, edge_age_s: edge ? Math.round((now() - edge.ts) / 1000) : null, uptime_s: Math.round((Date.now() - started) / 1000), limits: { maxRooms: CFG.maxRooms, maxViewersPerRoom: CFG.maxViewersPerRoom, maxPeersPerRoom: CFG.maxPeersPerRoom, maxHostsPerRoom: CFG.maxHostsPerRoom } });
+      return json(res, 200, { ...s, rss_mb: rssMb(), cpu_pct: cpuPct(), ws_bytes_in: wsBytesIn, ws_bytes_out: wsBytesOut, ws_msgs_in: wsMsgsIn, ws_msgs_out: wsMsgsOut, edge_ok: edge ? edge.ok : null, edge_age_s: edge ? Math.round((now() - edge.ts) / 1000) : null, uptime_s: Math.round((Date.now() - started) / 1000), limits: { maxRooms: CFG.maxRooms, maxViewersPerRoom: CFG.maxViewersPerRoom, maxPeersPerRoom: CFG.maxPeersPerRoom, maxHostsPerRoom: CFG.maxHostsPerRoom } });
     }
     if (p === '/api/stats') {
       const s = roomStats();
@@ -392,12 +429,20 @@ wss.on('connection', (ws, req) => {
     peers, iceServers: CFG.iceServers,
     room: { id: room.id, maxPeers: room.maxPeers },
     mediaMode: LK_URL ? 'sfu' : 'mesh',
+    plan: room.plan ? { mode: room.plan.mode, reason: room.plan.reason, maxViewers: room.plan.maxViewers } : null,
     livekitUrl: LK_URL || null,
     livekitToken: lkTok || null
   }));
   broadcast(room, { t: 'peer-joined', peer: { peerId, name, role } }, peerId);
+  refreshRoom(room);
 
+  const rawSend = ws.send.bind(ws);
+  ws.send = (data, ...rest) => {
+    try { wsBytesOut += Buffer.isBuffer(data) ? data.length : Buffer.byteLength(String(data)); wsMsgsOut++; } catch (e) {}
+    return rawSend(data, ...rest);
+  };
   ws.on('message', async (raw) => {
+    wsBytesIn += raw.length; wsMsgsIn++;
     let m; try { m = JSON.parse(raw.toString()); } catch { return; }
     peer.lastSeen = now();
     if (m.t === 'signal' && m.to) {
@@ -411,6 +456,8 @@ wss.on('connection', (ws, req) => {
       broadcast(room, { t: 'host', data: m.data }, peerId);
     } else if (m.t === 'net') {
       peer.net = { up: +(m.up || 0), down: +(m.down || 0), rtt: +(m.rtt || 0) };
+      clearTimeout(room.netTimer);
+      room.netTimer = setTimeout(() => refreshRoom(room), 800);
       // Uplink admission control is opt-in: a host that measured 0 Mbps (nothing sent yet)
       // must never be treated as a 1-viewer host. The host enables it explicitly.
       if (peer.role === 'host' && peer.net.enforce && peer.net.up > 0.5) {
@@ -434,6 +481,7 @@ wss.on('connection', (ws, req) => {
       room.peers.delete(peerId);
       await S.removeParticipant(roomId, peerId);
       broadcast(room, { t: 'peer-left', peerId });
+      refreshRoom(room);
     }
   });
   ws.on('error', () => {});

@@ -89,7 +89,7 @@ function connect(roomId, token, role) {
     const m = JSON.parse(ev.data);
     if (m.t === 'joined') {
       state.self = m.self; state.iceServers = m.iceServers || state.iceServers;
-      if (m.mediaMode === 'sfu' && m.livekitToken) { state.sfuMode = true; connectSfu(m); }
+      if (typeof Transport !== 'undefined') { state.sfuMode = (m.mediaMode === 'sfu'); Transport.applyPlan(m); }
       const hasHost = (m.peers || []).some((x) => x.role === 'host');
       if (!hasHost && state.role === 'viewer') setBanner('Waiting for the broadcaster to join this room. Nothing to show yet.', 'warn');
       $('roomTag').textContent = 'room ' + roomId;
@@ -115,6 +115,9 @@ function connect(roomId, token, role) {
         setBanner('', 'ok');
         [...state.peers.keys()].forEach((k) => setTileStatus(k, 'media receiving', 'ok'));
       }
+    }
+    else if (m.t === 'topology') {
+      if (typeof Transport !== 'undefined') Transport.applyTopology(m);
     }
     else if (m.t === 'net') {
       state.peerNet[m.peerId] = m.net || {};
@@ -166,6 +169,7 @@ function addPeer(p) {
     '<div class="meta"><span>' + escapeHtml(p.name) + '</span><span id="meta_' + p.peerId + '">-</span>' +
     '<button class="mini" data-pid="' + p.peerId + '">retry</button></div>';
   $('grid').appendChild(el);
+  if (typeof Transport !== 'undefined' && !Transport.shouldConnect(p.peerId)) return;
   if (state.role === 'host') { if (!state.sfuMode) makeOffer(p.peerId); }
   else {
     // the viewer starts a fallback offer if the host's offer never arrives
@@ -214,6 +218,8 @@ function newPC(peerId) {
     const p = v.play();
     if (p && p.catch) p.catch(() => { setBanner('Click anywhere to start video playback (browser autoplay policy).', 'warn'); document.body.addEventListener('click', () => { v.play().catch(() => {}); }, { once: true }); });
     setTileStatus(peerId, 'media receiving', 'ok');
+    const srcPeer = state.peers.get(peerId);
+    if (srcPeer && srcPeer.role === 'host') Transport.setRelaySource(stream);
   };
   pc.onconnectionstatechange = () => {
     const st = pc.connectionState;
@@ -265,9 +271,10 @@ function setBanner(msg, kind) {
   el.className = 'banner ' + (kind || '');
 }
 async function makeOffer(peerId) {
-  await startLocal();
+  if (state.role === 'host') await startLocal();
   const pc = newPC(peerId);
-  if (state.local) state.local.getTracks().forEach((tr) => pc.addTrack(tr, state.local));
+  const stream = Transport.publishStream();
+  if (stream) stream.getTracks().forEach((tr) => pc.addTrack(tr, stream));
   await negotiate(pc, peerId, { offer: true });
 }
 async function negotiate(pc, peerId, opts) {
