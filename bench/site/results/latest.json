@@ -1,0 +1,184 @@
+{
+  "ts": "2026-12-04T06:23:35.006Z",
+  "target": "https://auren-media.onrender.com",
+  "host_url": "https://auren-media.onrender.com",
+  "viewer_url": "https://auren-media.onrender.com",
+  "settle_s": 9,
+  "rungs": [
+    {
+      "viewers_requested": 5,
+      "publishers": 1,
+      "subscribers_connected": 2,
+      "subscribers_with_frames": 2,
+      "host_peer_connections": 3,
+      "bytes_per_viewer_avg": 10051.5,
+      "kbps_per_viewer_avg": 8.9,
+      "frames_decoded_avg": 9.5,
+      "frames_dropped_avg": 0,
+      "packet_loss_pct_avg": 0,
+      "jitter_ms_avg": 1,
+      "rtt_ms_avg": 0,
+      "first_frame_ms_avg": 1208.5,
+      "host_bytes_sent": 17459,
+      "host_quality_limit": "none",
+      "server_before": {
+        "rss_mb": 74.6,
+        "cpu_pct": 3.8,
+        "ws_bytes_in": 0,
+        "ws_bytes_out": 0
+      },
+      "server_during": {
+        "rss_mb": 72.3,
+        "cpu_pct": 4.5,
+        "connections": 5,
+        "ws_bytes_in": 33272,
+        "ws_bytes_out": 38354
+      },
+      "recovery": {
+        "dropped": 1,
+        "still_connected": 5,
+        "seconds": "6.1"
+      }
+    },
+    {
+      "viewers_requested": 10,
+      "publishers": 1,
+      "subscribers_connected": 8,
+      "subscribers_with_frames": 8,
+      "host_peer_connections": 8,
+      "bytes_per_viewer_avg": 20969.5,
+      "kbps_per_viewer_avg": 18.6,
+      "frames_decoded_avg": 22.13,
+      "frames_dropped_avg": 0,
+      "packet_loss_pct_avg": 0,
+      "jitter_ms_avg": 1.5,
+      "rtt_ms_avg": 0,
+      "first_frame_ms_avg": 1855.75,
+      "host_bytes_sent": 154246,
+      "host_quality_limit": "bandwidth",
+      "server_before": {
+        "rss_mb": 93.1,
+        "cpu_pct": 10.8,
+        "ws_bytes_in": 38255,
+        "ws_bytes_out": 53888
+      },
+      "server_during": {
+        "rss_mb": 94,
+        "cpu_pct": 7.3,
+        "connections": 14,
+        "ws_bytes_in": 104678,
+        "ws_bytes_out": 153067
+      },
+      "recovery": {
+        "dropped": 1,
+        "still_connected": 9,
+        "seconds": "6.1"
+      }
+    },
+    {
+      "viewers_requested": 25,
+      "publishers": 1,
+      "subscribers_connected": 8,
+      "subscribers_with_frames": 8,
+      "host_peer_connections": 8,
+      "bytes_per_viewer_avg": 82390.5,
+      "kbps_per_viewer_avg": 73.2,
+      "frames_decoded_avg": 96.75,
+      "frames_dropped_avg": 0,
+      "packet_loss_pct_avg": 0,
+      "jitter_ms_avg": 1,
+      "rtt_ms_avg": 0,
+      "first_frame_ms_avg": 5561.5,
+      "host_bytes_sent": 605952,
+      "host_quality_limit": "bandwidth",
+      "server_before": {
+        "rss_mb": 93.7,
+        "cpu_pct": 9.2,
+        "ws_bytes_in": 105150,
+        "ws_bytes_out": 175175
+      },
+      "server_during": {
+        "rss_mb": 94,
+        "cpu_pct": 3.7,
+        "connections": 9,
+        "ws_bytes_in": 171935,
+        "ws_bytes_out": 286539
+      },
+      "recovery": {
+        "dropped": 1,
+        "still_connected": 9,
+        "seconds": "6.1"
+      }
+    },
+    {
+      "viewers_requested": 50,
+      "publishers": 1,
+      "subscribers_connected": 8,
+      "subscribers_with_frames": 8,
+      "host_peer_connections": 8,
+      "bytes_per_viewer_avg": 136623,
+      "kbps_per_viewer_avg": 121.4,
+      "frames_decoded_avg": 215.38,
+      "frames_dropped_avg": 0,
+      "packet_loss_pct_avg": 0,
+      "jitter_ms_avg": 1,
+      "rtt_ms_avg": 0,
+      "first_frame_ms_avg": 11504.75,
+      "host_bytes_sent": 998784,
+      "host_quality_limit": "bandwidth",
+      "server_before": {
+        "rss_mb": 96.9,
+        "cpu_pct": 7.2,
+        "ws_bytes_in": 172515,
+        "ws_bytes_out": 308779
+      },
+      "server_during": {
+        "rss_mb": 98.6,
+        "cpu_pct": 3,
+        "connections": 9,
+        "ws_bytes_in": 239882,
+        "ws_bytes_out": 430944
+      },
+      "recovery": {
+        "dropped": 1,
+        "still_connected": 9,
+        "seconds": "6.1"
+      }
+    },
+    {
+      "viewers_requested": 100,
+      "publishers": 1,
+      "subscribers_connected": 8,
+      "subscribers_with_frames": 8,
+      "host_peer_connections": 8,
+      "bytes_per_viewer_avg": 315646.75,
+      "kbps_per_viewer_avg": 280.6,
+      "frames_decoded_avg": 473.63,
+      "frames_dropped_avg": 0,
+      "packet_loss_pct_avg": 0,
+      "jitter_ms_avg": 1.13,
+      "rtt_ms_avg": 0,
+      "first_frame_ms_avg": 24458.75,
+      "host_bytes_sent": 2356002,
+      "host_quality_limit": "none",
+      "server_before": {
+        "rss_mb": 99.2,
+        "cpu_pct": 6,
+        "ws_bytes_in": 240356,
+        "ws_bytes_out": 453054
+      },
+      "server_during": {
+        "rss_mb": 101.9,
+        "cpu_pct": 2.6,
+        "connections": 9,
+        "ws_bytes_in": 309088,
+        "ws_bytes_out": 609368
+      },
+      "recovery": {
+        "dropped": 1,
+        "still_connected": 9,
+        "seconds": "6.1"
+      }
+    }
+  ]
+}
