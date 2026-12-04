@@ -32,15 +32,27 @@ const Transport = (() => {
     applyTopology(m) {
       api.topology = m.topology || null;
       api.plan = m.plan || api.plan;
-      if (!api.topology || api.topology.mode === 'mesh') { api.links = null; return; }
+      if (!api.topology) { api.links = null; api.accept = null; return; }
       const me = state.self && state.self.peerId;
-      api.links = (api.topology.links && api.topology.links[me]) || [];
+      const l = api.topology.links && api.topology.links[me];
+      const a = api.topology.accept && api.topology.accept[me];
+      // The topology is authoritative for both mesh and peer-assist: the server
+      // decides who talks to whom, the client never guesses.
+      api.links = Array.isArray(l) ? l.slice() : [];
+      api.accept = Array.isArray(a) ? a.slice() : [];
       api.reconcile();
     },
 
     shouldConnect(peerId) {
       if (!api.links) return true;
-      return api.links.indexOf(peerId) !== -1;
+      if (api.links.indexOf(peerId) !== -1) return true;
+      if (api.accept && api.accept.indexOf(peerId) !== -1) return true;
+      return false;
+    },
+
+    // True when this peer is re-publishing somebody else's stream.
+    isRelay() {
+      return !!(api.relaySource);
     },
 
     publishStream() {
@@ -56,7 +68,7 @@ const Transport = (() => {
     reconcile() {
       if (!api.links) return;
       for (const [pid, pc] of state.pcs) {
-        if (api.links.indexOf(pid) === -1) { try { pc.close(); } catch (e) {} state.pcs.delete(pid); }
+        if (!api.shouldConnect(pid)) { try { pc.close(); } catch (e) {} state.pcs.delete(pid); }
       }
       for (const pid of api.links) {
         if (!state.pcs.has(pid) && state.peers.has(pid)) {

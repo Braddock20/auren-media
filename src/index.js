@@ -27,6 +27,7 @@ const CFG = {
   relayMaxViewers: +(process.env.RELAY_MAX_VIEWERS || 12),
   relayMaxCount: +(process.env.RELAY_MAX_COUNT || 3),
   maxBodyBytes: +(process.env.MAX_BODY_BYTES || 8000000),
+  benchToken: process.env.BENCH_TOKEN || '',
   iceServers: JSON.parse(process.env.ICE_SERVERS || JSON.stringify([
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' }
@@ -145,13 +146,23 @@ function roomStats() {
 }
 // Recompute the transport plan for a room and tell everyone.
 // The plan is authoritative: the application layer never picks a transport itself.
-function refreshRoom(room) {
+// Compute the transport plan and the topology for a room. Pure decision, no IO:
+// the server is the only authority on which transport carries a room's media.
+function computeRoom(room) {
   const candidates = [...room.peers.values()]
     .filter((p) => p.role === 'viewer')
-    .map((p) => ({ peerId: p.peerId, upMbps: (p.net && p.net.up) || 0 }));
+    .map((p) => ({
+      peerId: p.peerId,
+      upMbps: (p.net && p.net.up) || 0,
+      demoted: !!(room.demoted && room.demoted.has(p.peerId))
+    }));
+  const hostUp = Math.max(0, ...[...room.peers.values()]
+    .filter((p) => p.role === 'host')
+    .map((p) => (p.net && p.net.up) || 0));
   const plan = selectPlan({
     roomSize: room.peers.size,
     sfuAvailable: !!LK_URL,
+    hostUpMbps: hostUp,
     relayCandidates: candidates,
     policy: {
       meshMaxPeers: CFG.meshMaxPeers,
@@ -163,6 +174,12 @@ function refreshRoom(room) {
   const topology = buildTopology(room, plan);
   room.plan = plan;
   room.topo = topology;
+  logTransportChange(room, plan);
+  return { plan, topology };
+}
+
+function refreshRoom(room) {
+  const { plan, topology } = computeRoom(room);
   const msg = {
     t: 'topology',
     topology,
@@ -172,6 +189,25 @@ function refreshRoom(room) {
     if (p.ws.readyState === 1) { try { p.ws.send(JSON.stringify(msg)); } catch (e) {} }
   }
   return plan;
+}
+
+// The transport audit trail: one row per policy change (and at most one row per
+// minute per room otherwise). It answers "which transport carried this stream,
+// and why did the policy choose it" without guessing.
+function logTransportChange(room, plan) {
+  const ts = now();
+  const changed = room.lastPlanMode !== plan.mode;
+  if (!changed && ts - (room.lastPlanLog || 0) < 60000) return;
+  room.lastPlanMode = plan.mode;
+  room.lastPlanLog = ts;
+  S.logTransportEvent({
+    room_id: room.id,
+    mode: plan.mode,
+    reason: plan.reason,
+    room_size: room.peers.size,
+    relays: (plan.relays || []).length,
+    peers: room.peers.size
+  }).catch(() => {});
 }
 
 function liveRooms() {
@@ -264,6 +300,22 @@ const server = http.createServer(async (req, res) => {
       const s = roomStats();
       if (!edge) { const row = await S.lastEdge(); if (row) edge = { ok: row.ok, ts: new Date(row.ts).getTime(), rooms: row.rooms, note: row.note, persisted: true }; }
       return json(res, 200, { ...s, rss_mb: rssMb(), cpu_pct: cpuPct(), ws_bytes_in: wsBytesIn, ws_bytes_out: wsBytesOut, ws_msgs_in: wsMsgsIn, ws_msgs_out: wsMsgsOut, edge_ok: edge ? edge.ok : null, edge_age_s: edge ? Math.round((now() - edge.ts) / 1000) : null, uptime_s: Math.round((Date.now() - started) / 1000), limits: { maxRooms: CFG.maxRooms, maxViewersPerRoom: CFG.maxViewersPerRoom, maxPeersPerRoom: CFG.maxPeersPerRoom, maxHostsPerRoom: CFG.maxHostsPerRoom } });
+    }
+    if (p === '/api/bench/report' && req.method === 'POST') {
+      if (!CFG.benchToken) return json(res, 404, { error: 'bench reporting is disabled (BENCH_TOKEN not set)' });
+      const tok = (req.headers.authorization || '').replace('Bearer ', '');
+      if (tok !== CFG.benchToken) return json(res, 401, { error: 'bad bench token' });
+      const body = await readBody(req);
+      const stored = await S.recordBenchRun(body);
+      return json(res, 201, { ok: true, stored });
+    }
+    if (p === '/api/bench/runs') {
+      const rows = await S.listBenchRuns(20);
+      return json(res, 200, { runs: rows });
+    }
+    if (p === '/api/transport/events') {
+      const r = await q('SELECT room_id, mode, reason, room_size, relays, peers, created_at FROM transport_events ORDER BY id DESC LIMIT 100', []);
+      return json(res, 200, { events: r ? r.rows : [] });
     }
     if (p === '/api/stats') {
       const s = roomStats();
@@ -423,13 +475,17 @@ wss.on('connection', (ws, req) => {
 
   const peers = [...room.peers.values()].filter((x) => x.peerId !== peerId).map((x) => ({ peerId: x.peerId, name: x.name, role: x.role }));
   const lkTok = livekitToken(room.id, peerId, name, role === 'host');
+  // The topology is computed BEFORE the join is confirmed and travels with the
+  // handshake, so a client never has to guess who it should connect to.
+  const { plan, topology } = computeRoom(room);
   ws.send(JSON.stringify({
     t: 'joined',
     self: { peerId, role, name, sessionToken },
     peers, iceServers: CFG.iceServers,
     room: { id: room.id, maxPeers: room.maxPeers },
     mediaMode: LK_URL ? 'sfu' : 'mesh',
-    plan: room.plan ? { mode: room.plan.mode, reason: room.plan.reason, maxViewers: room.plan.maxViewers } : null,
+    plan: { mode: plan.mode, reason: plan.reason, maxViewers: plan.maxViewers },
+    topology,
     livekitUrl: LK_URL || null,
     livekitToken: lkTok || null
   }));
@@ -456,6 +512,17 @@ wss.on('connection', (ws, req) => {
       broadcast(room, { t: 'host', data: m.data }, peerId);
     } else if (m.t === 'net') {
       peer.net = { up: +(m.up || 0), down: +(m.down || 0), rtt: +(m.rtt || 0) };
+      // Relay demotion is measurement based: a peer that published and turned out to
+      // be too slow is removed from the relay pool and another viewer is promoted.
+      if (role === 'viewer') {
+        room.demoted = room.demoted || new Set();
+        const hostUp = Math.max(0, ...[...room.peers.values()]
+          .filter((p) => p.role === 'host')
+          .map((p) => (p.net && p.net.up) || 0));
+        const floor = hostUp > 0 ? hostUp * 0.25 : CFG.relayMinUplinkMbps;
+        if (peer.net.up > 0.05 && peer.net.up < floor) room.demoted.add(peerId);
+        else if (peer.net.up >= floor) room.demoted.delete(peerId);
+      }
       clearTimeout(room.netTimer);
       room.netTimer = setTimeout(() => refreshRoom(room), 800);
       // Uplink admission control is opt-in: a host that measured 0 Mbps (nothing sent yet)
@@ -479,6 +546,7 @@ wss.on('connection', (ws, req) => {
     const cur = room.peers.get(peerId);
     if (!cur || cur.ws === ws) {
       room.peers.delete(peerId);
+      if (room.demoted) room.demoted.delete(peerId);
       await S.removeParticipant(roomId, peerId);
       broadcast(room, { t: 'peer-left', peerId });
       refreshRoom(room);

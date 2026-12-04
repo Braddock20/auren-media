@@ -6,7 +6,8 @@ const state = {
   local: null, iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }],
   stats: { rtt: 0, kbps: 0, loss: 0 }, reconnect: 0, closed: false,
   peerNet: {}, sentBytes: 0, lastSent: 0, upMbps: 0, screenTrack: null, enforceUplink: false,
-  sessionStart: 0, camPromise: null, camError: null, sfuMode: false, sfu: null
+  sessionStart: 0, camPromise: null, camError: null, sfuMode: false, sfu: null,
+  remoteTracks: {}, lastError: null
 };
 const $ = (id) => document.getElementById(id);
 
@@ -43,7 +44,7 @@ async function ensureAuth() {
 async function hostBroadcast() {
   await ensureAuth();
   const d = await api('/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + localStorage.getItem('auren_token') },
-    body: JSON.stringify({ title: $('name').value + ' live', privacy: 'public', maxViewers: 50 }) });
+    body: JSON.stringify({ title: $('name').value + ' live', privacy: 'public', maxViewers: 120, maxPeers: 100 }) });
   $('roomId').value = d.room.id; $('roomTok').value = d.hostToken; $('roleSel').value = 'host';
   log('<b>room created</b> <code>' + d.room.id + '</code>');
   connect(d.room.id, d.hostToken, 'host');
@@ -89,7 +90,11 @@ function connect(roomId, token, role) {
     const m = JSON.parse(ev.data);
     if (m.t === 'joined') {
       state.self = m.self; state.iceServers = m.iceServers || state.iceServers;
-      if (typeof Transport !== 'undefined') { state.sfuMode = (m.mediaMode === 'sfu'); Transport.applyPlan(m); }
+      if (typeof Transport !== 'undefined') {
+        state.sfuMode = (m.mediaMode === 'sfu');
+        Transport.applyPlan(m);
+        if (m.topology) Transport.applyTopology({ topology: m.topology, plan: m.plan });
+      }
       const hasHost = (m.peers || []).some((x) => x.role === 'host');
       if (!hasHost && state.role === 'viewer') setBanner('Waiting for the broadcaster to join this room. Nothing to show yet.', 'warn');
       $('roomTag').textContent = 'room ' + roomId;
@@ -124,7 +129,7 @@ function connect(roomId, token, role) {
     }
     else if (m.t === 'ping') { try { state.ws.send(JSON.stringify({ t: 'pong' })); } catch (e) {} }
     else if (m.t === 'pong') { }
-    else if (m.t === 'error') { setStatus('error: ' + m.error, 'var(--bad)'); log('<b>error:</b> ' + m.error); }
+    else if (m.t === 'error') { state.lastError = m.error || 'error'; setStatus('error: ' + m.error, 'var(--bad)'); log('<b>error:</b> ' + m.error); }
     else if (m.t === 'kicked') { setStatus('kicked', 'var(--bad)'); }
     else if (m.t === 'room-ended') { setStatus('room ended', 'var(--bad)'); }
   };
@@ -172,8 +177,14 @@ function addPeer(p) {
   if (typeof Transport !== 'undefined' && !Transport.shouldConnect(p.peerId)) return;
   if (state.role === 'host') { if (!state.sfuMode) makeOffer(p.peerId); }
   else {
-    // the viewer starts a fallback offer if the host's offer never arrives
+    // the viewer starts a fallback offer if the other side's offer never arrives.
+    // It only offers to peers the topology says it initiates to, otherwise the two
+    // sides would glare at the same time.
     setTimeout(() => {
+      if (typeof Transport !== 'undefined') {
+        if (!Transport.links) return;
+        if (Transport.links.indexOf(p.peerId) === -1) return;
+      }
       const pc = state.pcs.get(p.peerId);
       if (!pc || pc.signalingState === 'have-local-offer') { try { viewerOffer(p.peerId); } catch (e) {} }
     }, 6000);
@@ -193,6 +204,7 @@ function retryPeer(peerId) {
 }
 function dropPeer(id) {
   state.peers.delete(id);
+  delete state.remoteTracks[id];
   const pc = state.pcs.get(id); if (pc) { try { pc.close(); } catch (e) {} state.pcs.delete(id); }
   const el = document.getElementById('v_' + id); if (el) el.remove();
 }
@@ -207,18 +219,26 @@ function newPC(peerId) {
   pc.onicecandidate = (e) => { if (e.candidate) send({ t: 'signal', to: peerId, data: { candidate: e.candidate } }); };
   pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') updateDiag(peerId, pc); };
   pc.ontrack = (e) => {
+    const track = e.track;
+    const settings = (track.getSettings && track.getSettings()) || {};
+    const width = settings.width || 0;
+    const cur = state.remoteTracks[peerId];
+    // Simulcast delivers several layers of the same stream: keep the best one only.
+    if (cur && cur.width > width) return;
+    const stream = new MediaStream([track]);
+    state.remoteTracks[peerId] = { track, width, stream };
     let v = document.getElementById('video_' + peerId);
     if (!v) {
       const el = document.createElement('video');
       el.id = 'video_' + peerId; el.autoplay = true; el.muted = true; el.playsInline = true;
       $('grid').appendChild(el); v = el;
     }
-    const stream = e.streams && e.streams[0] ? e.streams[0] : new MediaStream([e.track]);
     v.srcObject = stream;
     const p = v.play();
     if (p && p.catch) p.catch(() => { setBanner('Click anywhere to start video playback (browser autoplay policy).', 'warn'); document.body.addEventListener('click', () => { v.play().catch(() => {}); }, { once: true }); });
     setTileStatus(peerId, 'media receiving', 'ok');
     const srcPeer = state.peers.get(peerId);
+    // A relay peer re-publishes the stream it received from the broadcaster.
     if (srcPeer && srcPeer.role === 'host') Transport.setRelaySource(stream);
   };
   pc.onconnectionstatechange = () => {
@@ -272,6 +292,8 @@ function setBanner(msg, kind) {
 }
 async function makeOffer(peerId) {
   if (state.role === 'host') await startLocal();
+  const old = state.pcs.get(peerId);
+  if (old) { try { old.close(); } catch (e) {} state.pcs.delete(peerId); }
   const pc = newPC(peerId);
   const stream = Transport.publishStream();
   if (stream) stream.getTracks().forEach((tr) => pc.addTrack(tr, stream));
@@ -288,6 +310,10 @@ async function onSignal(from, data) {
   if (data.sdp) {
     let pc = state.pcs.get(from);
     if (!pc) { pc = newPC(from); }
+    if (data.sdp.type === 'offer' && pc.signalingState === 'have-local-offer') {
+      // glare: both sides offered at the same time. Roll our offer back, take theirs.
+      try { await pc.setLocalDescription({ type: 'rollback' }); } catch (e) {}
+    }
     await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
     if (data.sdp.type === 'offer') {
       if (state.local) state.local.getTracks().forEach((tr) => pc.addTrack(tr, state.local));
@@ -302,6 +328,9 @@ async function onSignal(from, data) {
 }
 async function applySimulcast(pc) {
   try {
+    // A relay re-publishes a track it received. Simulcast layers cannot be built on
+    // top of a remote track, so a relay sends a single encoding.
+    if (typeof Transport !== 'undefined' && Transport.isRelay && Transport.isRelay()) return;
     const sender = pc.getSenders().find((s) => s.track && s.track.kind === 'video');
     if (!sender) return;
     const params = sender.getParameters();

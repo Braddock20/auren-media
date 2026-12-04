@@ -29,7 +29,13 @@ export async function getRoom(id) {
 export async function listRooms(limit = 50) {
   const r = await q('SELECT id,title,privacy,max_viewers,max_peers,status,created_at FROM rooms WHERE status=$1 ORDER BY created_at DESC LIMIT $2', ['live', limit]);
   if (r) return r.rows;
-  return [...mem.rooms.values()].slice(0, limit);
+  // Memory fallback: never return the live room object itself, it holds sockets and
+  // timers and cannot be serialised.
+  return [...mem.rooms.values()].slice(0, limit).map((room) => ({
+    id: room.id, title: room.title, privacy: room.privacy,
+    max_viewers: room.maxViewers, max_peers: room.maxPeers,
+    status: room.status, created_at: new Date(room.createdAt || Date.now())
+  }));
 }
 export async function endRoom(id) {
   const r = await q('UPDATE rooms SET status=$2, ended_at=now() WHERE id=$1', [id, 'ended']);
@@ -93,3 +99,19 @@ export async function lastEdge() {
   const r = await q('SELECT ts, ok, rooms, note FROM edge_heartbeat ORDER BY ts DESC LIMIT 1', []);
   return r && r.rows.length ? r.rows[0] : null;
 }
+
+export async function logTransportEvent(e) {
+  const r = await q('INSERT INTO transport_events(room_id, mode, reason, room_size, relays, peers) VALUES($1,$2,$3,$4,$5,$6)',
+    [e.room_id, e.mode, e.reason || null, e.room_size || 0, e.relays || 0, e.peers || 0]);
+  return !!r;
+}
+export async function recordBenchRun(b) {
+  const r = await q('INSERT INTO benchmark_runs(target, settle_s, rungs, payload) VALUES($1,$2,$3,$4)',
+    [b.target || null, b.settle_s || 0, (b.rungs || []).length, JSON.stringify(b || {})]);
+  return !!r;
+}
+export async function listBenchRuns(limit = 20) {
+  const r = await q('SELECT id, ts, target, settle_s, rungs, payload FROM benchmark_runs ORDER BY ts DESC LIMIT $1', [limit]);
+  return r ? r.rows : [];
+}
+
