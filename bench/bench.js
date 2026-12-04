@@ -16,7 +16,14 @@ import { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 const req = createRequire(import.meta.url);
-const { chromium } = req('/usr/local/lib/node_modules/playwright');
+// Playwright may be a local dependency (CI) or a global install (sandbox).
+let chromium;
+try {
+  ({ chromium } = req('playwright'));
+} catch {
+  ({ chromium } = req('/usr/local/lib/node_modules/playwright'));
+}
+
 
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > -1 ? process.argv[i + 1] : d; };
 const BASE = arg('url', 'https://auren-media.onrender.com');

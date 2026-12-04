@@ -1,6 +1,16 @@
+# Auren Media - nightly real-viewer benchmark
+#
+# Runs the viewer ladder against the LIVE service with REAL browser peers (one
+# Chromium context per viewer), then:
+#   - stores the raw JSON as a workflow artifact (benchmark history)
+#   - commits the results into the repo (durable history)
+#   - publishes the dashboard to GitHub Pages
+#
+# The issue tracker is used for failures by monitor.yml; a failed bench run is
+# visible on the dashboard itself (last successful rung timestamp).
+
 name: auren-benchmark
-# Nightly real-viewer benchmark against the live service. Results are committed to the
-# repo (history), stored as artifacts, and published to the GitHub Pages dashboard.
+
 on:
   schedule:
     - cron: '17 3 * * *'
@@ -14,51 +24,79 @@ on:
         description: 'Settle seconds per rung'
         required: false
         default: '9'
+
 permissions:
   contents: write
   pages: write
   id-token: write
   issues: write
-environment:
-  name: github-pages
-  url: ${{ steps.deployment.outputs.page_url }}
+
 concurrency:
   group: auren-benchmark
-  cancel-in-progress: true
+  cancel-in-progress: false
+
 jobs:
   benchmark:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm ci --no-audit --no-fund
+          cache: npm
+
+      - name: install dependencies
+        run: |
+          npm ci --no-audit --no-fund
+          # playwright is installed without saving so package-lock.json stays in
+          # sync with package.json; the harness resolves it from node_modules.
+          npm install --no-save --no-audit --no-fund playwright@1.49.0
+
+      - name: install the browser
+        run: npx playwright install --with-deps chromium
+
       - name: run the viewer ladder
         env:
           BENCH_URL: https://auren-media.onrender.com
           LADDER: ${{ github.event.inputs.ladder || '5,10,25,50,100' }}
           SETTLE: ${{ github.event.inputs.settle || '9' }}
         run: |
-          npx playwright install --with-deps chromium
-          node bench/bench.js --url "$BENCH_URL" --ladder "$LADDER" --settle "$SETTLE"
+          node bench/bench.js --url "$BENCH_URL" --ladder "$LADDER" --settle "$SETTLE" --out bench/results
+
       - name: publish the dashboard data
         run: |
           mkdir -p bench/site/results
           cp bench/results/latest.json bench/site/results/latest.json
           cp bench/results/RESULTS.md bench/site/results/RESULTS.md
+
       - uses: actions/upload-artifact@v4
         with:
           name: auren-benchmark-run-${{ github.run_number }}
           path: bench/results/
           retention-days: 90
+
       - name: commit the results
         run: |
           git config user.name auren-bench
           git config user.email auren-bench@users.noreply.github.com
           git add bench/results bench/site/results
-          git commit -m "benchmark: run ${{ github.run_number }}" || echo nochange
+          git diff --staged --quiet || git commit -m "benchmark: run ${{ github.run_number }}"
           git push || echo pushskipped
+
+      - name: configure pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: upload the pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: bench/site
+
       - name: deploy the dashboard
+        id: deployment
         uses: actions/deploy-pages@v4
