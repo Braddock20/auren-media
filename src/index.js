@@ -34,6 +34,20 @@ let lastRealActivity = Date.now();
 const started = Date.now();
 let b2Auth = null;
 
+// TURN is optional and credential-gated: set TURN_URLS + TURN_USERNAME + TURN_CREDENTIAL
+// and every client receives it in the joined handshake. No client change is needed.
+const TURN_URLS = (process.env.TURN_URLS || '').split(',').map((x) => x.trim()).filter(Boolean);
+if (TURN_URLS.length) {
+  CFG.iceServers.push({ urls: TURN_URLS, username: process.env.TURN_USERNAME || '', credential: process.env.TURN_CREDENTIAL || '' });
+  console.log('[ice] TURN enabled: ' + TURN_URLS.join(',') + ' user: ' + (process.env.TURN_USERNAME || '(none)'));
+}
+
+// Optional SFU mode. If a LiveKit server (or any SFU) is available on a UDP-capable box,
+// rooms can be served by it instead of the browser-to-browser mesh. The token is minted
+// here so the product layer (auth, rooms, chat) stays identical either way.
+const LK_URL = process.env.LIVEKIT_URL || '';
+const LK_KEY = process.env.LIVEKIT_API_KEY || '';
+const LK_SECRET = process.env.LIVEKIT_API_SECRET || '';
 /* ---------- helpers ---------- */
 const b64u = (b) => Buffer.from(b).toString('base64url');
 const now = () => Date.now();
@@ -94,6 +108,15 @@ function cpuPct() {
   return +Math.min(999, pct).toFixed(1);
 }
 function rssMb() { return +(process.memoryUsage().rss / 1048576).toFixed(1); }
+
+function livekitToken(roomName, identity, name, canPublish) {
+  if (!LK_URL || !LK_KEY || !LK_SECRET) return null;
+  const now = Math.floor(Date.now() / 1000);
+  return signJWT({
+    exp: now + 3600, nbf: now - 10, iss: LK_KEY, sub: identity, name: name,
+    video: { roomJoin: true, room: roomName, canPublish: !!canPublish, canSubscribe: true, canPublishData: true }
+  }, LK_SECRET);
+}
 
 /* ---------- room state ---------- */
 function newRoom({ title, privacy, password, hostToken, owner_user_id, maxViewers, maxPeers }) {
@@ -362,7 +385,16 @@ wss.on('connection', (ws, req) => {
   S.upsertParticipant({ room_id: roomId, user_id: null, peer_id: peerId, role, display_name: name, session_token: sessionToken });
 
   const peers = [...room.peers.values()].filter((x) => x.peerId !== peerId).map((x) => ({ peerId: x.peerId, name: x.name, role: x.role }));
-  ws.send(JSON.stringify({ t: 'joined', self: { peerId, role, name, sessionToken }, peers, iceServers: CFG.iceServers, room: { id: room.id, maxPeers: room.maxPeers } }));
+  const lkTok = livekitToken(room.id, peerId, name, role === 'host');
+  ws.send(JSON.stringify({
+    t: 'joined',
+    self: { peerId, role, name, sessionToken },
+    peers, iceServers: CFG.iceServers,
+    room: { id: room.id, maxPeers: room.maxPeers },
+    mediaMode: LK_URL ? 'sfu' : 'mesh',
+    livekitUrl: LK_URL || null,
+    livekitToken: lkTok || null
+  }));
   broadcast(room, { t: 'peer-joined', peer: { peerId, name, role } }, peerId);
 
   ws.on('message', async (raw) => {

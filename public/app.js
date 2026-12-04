@@ -6,7 +6,7 @@ const state = {
   local: null, iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }],
   stats: { rtt: 0, kbps: 0, loss: 0 }, reconnect: 0, closed: false,
   peerNet: {}, sentBytes: 0, lastSent: 0, upMbps: 0, screenTrack: null, enforceUplink: false,
-  sessionStart: 0, camPromise: null, camError: null
+  sessionStart: 0, camPromise: null, camError: null, sfuMode: false, sfu: null
 };
 const $ = (id) => document.getElementById(id);
 
@@ -89,6 +89,7 @@ function connect(roomId, token, role) {
     const m = JSON.parse(ev.data);
     if (m.t === 'joined') {
       state.self = m.self; state.iceServers = m.iceServers || state.iceServers;
+      if (m.mediaMode === 'sfu' && m.livekitToken) { state.sfuMode = true; connectSfu(m); }
       const hasHost = (m.peers || []).some((x) => x.role === 'host');
       if (!hasHost && state.role === 'viewer') setBanner('Waiting for the broadcaster to join this room. Nothing to show yet.', 'warn');
       $('roomTag').textContent = 'room ' + roomId;
@@ -165,7 +166,7 @@ function addPeer(p) {
     '<div class="meta"><span>' + escapeHtml(p.name) + '</span><span id="meta_' + p.peerId + '">-</span>' +
     '<button class="mini" data-pid="' + p.peerId + '">retry</button></div>';
   $('grid').appendChild(el);
-  if (state.role === 'host') makeOffer(p.peerId);
+  if (state.role === 'host') { if (!state.sfuMode) makeOffer(p.peerId); }
   else {
     // the viewer starts a fallback offer if the host's offer never arrives
     setTimeout(() => {
@@ -417,6 +418,42 @@ async function testNetwork() {
   pc.onicecandidate = (e) => { if (e.candidate) kinds.push(e.candidate.type); else finish(); };
   setTimeout(finish, 6000);
   try { await pc.setLocalDescription(await pc.createOffer()); } catch (e) { setBanner('Offer failed: ' + e.message, 'bad'); }
+}
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = src; s.onload = res; s.onerror = () => rej(new Error('script load failed: ' + src));
+    document.head.appendChild(s);
+  });
+}
+// SFU mode: used only when the server has an SFU configured (mediaMode 'sfu').
+// Falls back to the mesh if the SDK or the SFU is unreachable.
+async function connectSfu(m) {
+  try {
+    await loadScript('https://unpkg.com/livekit-client@1.5.0/dist/livekit-client.min.js');
+    const LK = window.LiveKit;
+    const room = new LK.Room({ adaptiveStream: true, dynacast: true });
+    await room.connect(m.livekitUrl, m.livekitToken);
+    room.on(LK.RoomEvent.TrackSubscribed, (track) => {
+      const el = document.createElement('video');
+      el.autoplay = true; el.playsInline = true; el.muted = true;
+      track.attach(el);
+      const wrap = document.createElement('div'); wrap.className = 'peer';
+      wrap.appendChild(el);
+      const meta = document.createElement('div'); meta.className = 'meta';
+      meta.textContent = 'sfu ' + (track.kind || '');
+      wrap.appendChild(meta);
+      document.getElementById('grid').appendChild(wrap);
+      setBanner('Connected through the SFU (UDP relay available).', 'ok');
+    });
+    if (state.role === 'host') await room.localParticipant.setCameraEnabled(true).catch(() => {});
+    state.sfu = room;
+    log('<b>SFU mode</b> connected - media is relayed by the SFU, not peer to peer');
+  } catch (e) {
+    state.sfuMode = false;
+    log('<b>SFU unavailable (' + e.message + ') - staying on the mesh path</b>');
+    setBanner('SFU unavailable, using peer-to-peer mode.', 'warn');
+  }
 }
 function sendChat() {
   const i = $('chatInput'); const text = i.value.trim(); if (!text) return;
