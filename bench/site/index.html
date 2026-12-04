@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Auren Media - benchmark results</title>
+<style>
+ :root{--bg:#0b0f17;--panel:#141a26;--line:#232c3d;--txt:#e7ecf5;--dim:#8b98b0;--ok:#39d98a;--warn:#ffb84d;--bad:#ff5c6c}
+ body{margin:0;background:var(--bg);color:var(--txt);font:14px/1.6 ui-sans-serif,system-ui,sans-serif}
+ header{padding:16px 20px;border-bottom:1px solid var(--line)} h1{font-size:17px;margin:0}
+ .wrap{max-width:1080px;margin:0 auto;padding:18px}
+ .panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:16px}
+ table{width:100%;border-collapse:collapse;font-size:13px} th,td{padding:7px 9px;border-bottom:1px solid var(--line);text-align:left}
+ th{color:var(--dim);font-weight:600;text-transform:uppercase;font-size:11px;letter-spacing:.5px}
+ .ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}.muted{color:var(--dim)}
+ .note{color:var(--dim);font-size:12px}
+</style></head>
+<body>
+<header><h1>AUREN MEDIA <span class="muted">real-viewer benchmark</span></h1>
+<div class="note" id="meta" style="margin-top:4px">loading...</div></header>
+<div class="wrap">
+  <div class="panel"><h3 style="margin-top:0">Ladder</h3><table id="t"><thead><tr>
+    <th>viewers</th><th>publishers</th><th>subs connected</th><th>with frames</th><th>kbps/viewer</th>
+    <th>loss %</th><th>jitter ms</th><th>rtt ms</th><th>first frame ms</th><th>server rss mb</th><th>server cpu %</th></tr></thead><tbody></tbody></table></div>
+  <div class="panel"><h3 style="margin-top:0">How these numbers are produced</h3>
+    <p class="note">Each viewer is a separate browser context with its own WebRTC peer connection against the live
+    service, publishing a synthetic camera. Media flows peer to peer, so the server counters show signalling
+    traffic only. Loss, jitter, RTT and frame counts come from each viewer's own getStats().</p></div>
+</div>
+<script>
+fetch('results/latest.json').then(r=>r.json()).then(d=>{
+  document.getElementById('meta').textContent = 'generated ' + d.ts + ' | target ' + d.target;
+  const tb = document.querySelector('#t tbody');
+  tb.innerHTML = (d.rungs||[]).map(r=>{
+    if(r.error) return '<tr><td>'+r.viewers_requested+'</td><td colspan="10" class="bad">FAILED: '+r.error+'</td></tr>';
+    const cls = r.subscribers_with_frames === r.viewers_requested ? 'ok' : (r.subscribers_with_frames ? 'warn':'bad');
+    return '<tr><td>'+r.viewers_requested+'</td><td>'+r.publishers+'</td><td class="'+cls+'">'+r.subscribers_connected+'</td><td class="'+cls+'">'+r.subscribers_with_frames+'</td><td>'+r.kbps_per_viewer_avg+'</td><td>'+r.packet_loss_pct_avg+'</td><td>'+r.jitter_ms_avg+'</td><td>'+r.rtt_ms_avg+'</td><td>'+r.first_frame_ms_avg+'</td><td>'+(r.server_during?r.server_during.rss_mb:'-')+'</td><td>'+(r.server_during?r.server_during.cpu_pct:'-')+'</td></tr>';
+  }).join('');
+}).catch(e=>{document.getElementById('meta').textContent='no results yet: '+e.message;});
+</script></body></html>

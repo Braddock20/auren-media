@@ -1,0 +1,64 @@
+name: auren-benchmark
+# Nightly real-viewer benchmark against the live service. Results are committed to the
+# repo (history), stored as artifacts, and published to the GitHub Pages dashboard.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      ladder:
+        description: 'Viewer ladder, comma separated'
+        required: false
+        default: '5,10,25,50,100'
+      settle:
+        description: 'Settle seconds per rung'
+        required: false
+        default: '9'
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+  issues: write
+environment:
+  name: github-pages
+  url: ${{ steps.deployment.outputs.page_url }}
+concurrency:
+  group: auren-benchmark
+  cancel-in-progress: true
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm ci --no-audit --no-fund
+      - name: run the viewer ladder
+        env:
+          BENCH_URL: https://auren-media.onrender.com
+          LADDER: ${{ github.event.inputs.ladder || '5,10,25,50,100' }}
+          SETTLE: ${{ github.event.inputs.settle || '9' }}
+        run: |
+          npx playwright install --with-deps chromium
+          node bench/bench.js --url "$BENCH_URL" --ladder "$LADDER" --settle "$SETTLE"
+      - name: publish the dashboard data
+        run: |
+          mkdir -p bench/site/results
+          cp bench/results/latest.json bench/site/results/latest.json
+          cp bench/results/RESULTS.md bench/site/results/RESULTS.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: auren-benchmark-run-${{ github.run_number }}
+          path: bench/results/
+          retention-days: 90
+      - name: commit the results
+        run: |
+          git config user.name auren-bench
+          git config user.email auren-bench@users.noreply.github.com
+          git add bench/results bench/site/results
+          git commit -m "benchmark: run ${{ github.run_number }}" || echo nochange
+          git push || echo pushskipped
+      - name: deploy the dashboard
+        uses: actions/deploy-pages@v4

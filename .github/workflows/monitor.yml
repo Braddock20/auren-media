@@ -1,0 +1,51 @@
+name: auren-monitor
+# Health monitor: checks the live service every 20 minutes. On failure it opens (or
+# updates) a GitHub Issue - the issue tracker becomes the failure-analysis log.
+on:
+  schedule:
+    - cron: '*/20 * * * *'
+  workflow_dispatch:
+permissions:
+  issues: write
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: probe the service
+        id: probe
+        run: |
+          set -uo pipefail
+          TARGET="https://auren-media.onrender.com"
+          HEALTH=$(curl -s -m 90 -w "|%{http_code}|%{time_total}" "$TARGET/health" || echo "||")
+          METRICS=$(curl -s -m 45 "$TARGET/metrics" || echo "{}")
+          echo "health=$HEALTH" >> "$GITHUB_OUTPUT"
+          echo "metrics=$METRICS" >> "$GITHUB_OUTPUT"
+          CODE=$(echo "$HEALTH" | cut -d'|' -f2)
+          if [ "$CODE" = "200" ]; then echo "ok=true" >> "$GITHUB_OUTPUT"; else echo "ok=false" >> "$GITHUB_OUTPUT"; fi
+      - name: open or update the incident issue
+        if: steps.probe.outputs.ok != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEALTH: ${{ steps.probe.outputs.health }}
+          METRICS: ${{ steps.probe.outputs.metrics }}
+        run: |
+          TITLE="service down or degraded"
+          BODY="auren-media.onrender.com did not answer 200 at $(date -u +%FT%TZ)."
+          BODY="$BODY health: $HEALTH metrics: $METRICS"
+          EXISTING=$(gh issue list --state open --search "$TITLE in:title" --json number --jq '.[0].number' || true)
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "$EXISTING" --body "$BODY"
+          else
+            gh issue create --title "$TITLE" --body "$BODY"
+          fi
+      - name: close the incident when healthy again
+        if: steps.probe.outputs.ok == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          EXISTING=$(gh issue list --state open --search "service down or degraded in:title" --json number --jq '.[0].number' || true)
+          if [ -n "$EXISTING" ]; then
+            gh issue close "$EXISTING" --comment "Recovered: the service answered 200 again."
+          fi
