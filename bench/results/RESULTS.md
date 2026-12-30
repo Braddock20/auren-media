@@ -1,15 +1,15 @@
 # Auren Media benchmark
 
-Generated 2026-12-29T11:19:25.565Z
+Generated 2026-12-30T10:58:19.718Z
 
 Target: https://auren-media.onrender.com
 
 | viewers | publishers | subscribers connected | with frames | kbps/viewer | loss % | jitter ms | rtt ms | first frame ms | server rss mb | server cpu % |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 5 | 1 | 5 | 5 | 58.5 | 0 | 0 | 0 | 837.8 | 70.5 | 2 |
-| 10 | 1 | 10 | 10 | 40.6 | 0 | 4.5 | 0.21 | 842 | 89.1 | 5.1 |
-| 25 | 1 | 17 | 17 | 52.4 | 0 | 4.47 | 0.2 | 912.76 | 93.6 | 3.5 |
-| 50 | 1 | 38 | 38 | 55.3 | 0 | 4.66 | 0.61 | 1396.68 | 100.4 | 8.7 |
-| 100 | 1 | 76 | 76 | 44.1 | 0 | 6.03 | 1.3 | 1738.04 | 112.8 | 13.9 |
+| 5 | 1 | 5 | 5 | 61.5 | 0 | 0 | 0 | 925.4 | 69.9 | 2 |
+| 10 | 1 | 10 | 10 | 40.7 | 0 | 5.4 | 0.13 | 955.1 | 88 | 4.9 |
+| 25 | 1 | 17 | 17 | 52.5 | 0 | 4.41 | 0.24 | 853.82 | 92.7 | 3.9 |
+| 50 | 1 | 39 | 39 | 54.5 | 0 | 4.9 | 0.69 | 1281.59 | 98.7 | 8.6 |
+| 100 | 1 | 78 | 78 | 69.7 | 0 | 5.6 | 0.91 | 1600.04 | 110.5 | 13.1 |
 
 Media bytes traverse the peers directly: the server counters show signalling traffic only (ws_bytes_in / ws_bytes_out).
